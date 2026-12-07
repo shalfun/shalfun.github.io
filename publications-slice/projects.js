@@ -1,5 +1,36 @@
 window.PROJECTS = [
   {
+    "title": "WALL-OSS-1.0: Understand More, Act Better",
+    "venue": "X Square Robot Blog, 2026",
+    "image": "images/wall-oss-1.webp",
+    "links": [
+      {
+        "label": "blog",
+        "url": "https://x2robot.com/en/blog/wall-oss-1"
+      }
+    ],
+    "arxiv": null,
+    "id": "wall-oss-1",
+    "shortTitle": "WALL-OSS-1.0",
+    "summary": "新一代具身基础模型，通过语言、视觉语言与机器人动作的统一预训练，实现无需任务微调的开放世界零样本实时操控。",
+    "themes": [
+      "embodied",
+      "llm",
+      "robotics"
+    ],
+    "year": 2026,
+    "status": "preprint",
+    "roles": [],
+    "primaryTheme": "embodied",
+    "paper": null,
+    "destinations": [
+      {
+        "label": "blog",
+        "url": "https://x2robot.com/en/blog/wall-oss-1"
+      }
+    ]
+  },
+  {
     "title": "FleetServe: Execution-Aware VLA Serving for Robot Fleets",
     "venue": "arXiv preprint arXiv:2611.14969, 2026",
     "image": "images/fleetserve.webp",
