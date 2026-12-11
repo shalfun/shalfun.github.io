@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPU Fleet Allocation: Serving Capacity and Trainable Model Size · Shalfun</title><meta name="description" content="A worked 256-H100 budget: reserve serving capacity under an SLO, then check the training deadline, token budget, and per-rank memory before choosing model size."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/gpu-budget.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/gpu-budget.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/gpu-budget.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/gpu-budget.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="GPU Fleet Allocation: Serving Capacity and Trainable Model Size"><meta property="og:description" content="A worked 256-H100 budget: reserve serving capacity under an SLO, then check the training deadline, token budget, and per-rank memory before choosing model size."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/gpu-budget.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/gpu-budget.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/compute-models.js"></script><script defer src="assets/compute-widgets.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "GPU Fleet Allocation: Serving Capacity and Trainable Model Size", "description": "A worked 256-H100 budget: reserve serving capacity under an SLO, then check the training deadline, token budget, and per-rank memory before choosing model size.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/gpu-budget.html", "image": "https://shalfun.github.io/blog/assets/covers/gpu-budget.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="gpu-budget.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="gpu-budget.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>GPU Fleet Allocation: Serving Capacity and Trainable Model Size</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="DistServe paper">Topic date <time class="article-date" datetime="2024-01-18">2024.01.18</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#inputs">Define the workload before counting devices</a></li>
+<li><a href="#serving">Size serving with capacity measured under the SLO</a></li>
+<li><a href="#allocation">The concrete fleet split</a></li>
+<li><a href="#compute">Convert available time into useful model computation</a></li>
+<li><a href="#parameters">Infer parameters only after specifying the data budget</a></li>
+<li><a href="#memory">Check memory per rank, not just total HBM</a></li>
+<li><a href="#calculator">Try the assumptions, including infeasible cases</a></li>
+<li><a href="#variants">Estimating costs for MoE, loops, and fine-tuning</a></li>
+<li><a href="#rl">If “inference” means RL rollout, use a pipeline model</a></li>
+<li><a href="#elastic">Conditions for borrowing idle serving GPUs</a></li>
+<li><a href="#decision">Recompute the split for the model that will actually serve</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#inputs">Define the workload before counting devices</a></li>
+<li><a href="#serving">Size serving with capacity measured under the SLO</a></li>
+<li><a href="#allocation">The concrete fleet split</a></li>
+<li><a href="#compute">Convert available time into useful model computation</a></li>
+<li><a href="#parameters">Infer parameters only after specifying the data budget</a></li>
+<li><a href="#memory">Check memory per rank, not just total HBM</a></li>
+<li><a href="#calculator">Try the assumptions, including infeasible cases</a></li>
+<li><a href="#variants">Estimating costs for MoE, loops, and fine-tuning</a></li>
+<li><a href="#rl">If “inference” means RL rollout, use a pipeline model</a></li>
+<li><a href="#elastic">Conditions for borrowing idle serving GPUs</a></li>
+<li><a href="#decision">Recompute the split for the model that will actually serve</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/gpu-budget.svg" alt="A GPU fleet divided into serving, platform reserve, and training, followed by separate compute and memory constraints on model size." width="800" height="420"></figure>
+<p>Allocating a fleet between serving and training starts with the serving workload. Its arrival trace and latency requirements determine how many complete replicas must remain available. The remaining devices, together with the training window, set a compute budget for the next model.</p>
+<p>A fixed serving/training percentage does not account for either requirement. The replica count depends on latency requirements and the prompt/output mix; the training bound depends on data tokens, achieved efficiency, and memory per rank. Changing any of them can reverse the allocation.</p>
+<p>The worked example uses a <strong>hypothetical 256-H100 fleet</strong>. The workload and efficiency values are assumptions, not cluster measurements. The calculator and Python script expose those inputs so the same calculation can be repeated with an actual profile.</p>
+<h2 id="inputs">Define the workload before counting devices</h2>
+<p>The calculation needs two configurations: the model already serving traffic and the model planned for training. They need not have the same architecture, size, or precision.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Input</th>
+<th>Why it changes the answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPU type, HBM, interconnect, and node layout</td>
+<td>Determines available kernels, state capacity, and feasible parallel groups</td>
+</tr>
+<tr>
+<td>Peak arrival trace and model mix</td>
+<td>Average requests per second can hide overload periods</td>
+</tr>
+<tr>
+<td>Prompt/output distributions, cached prefixes, images, and tools</td>
+<td>Changes prefill, decode, encoder, and resident-KV demand</td>
+</tr>
+<tr>
+<td>TTFT, token-latency, and request-level SLO attainment</td>
+<td>Determines useful service capacity rather than unconstrained throughput</td>
+</tr>
+<tr>
+<td>Failure, upgrade, and platform reserves</td>
+<td>Prevents normal traffic from consuming the last deployable replica</td>
+</tr>
+<tr>
+<td>Training deadline and available hours</td>
+<td>Converts remaining hardware into a compute budget</td>
+</tr>
+<tr>
+<td>Data tokens, target quality, optimizer, and parallelism</td>
+<td>Determines whether a candidate is meaningful and fits per rank</td>
+</tr>
+</tbody>
+</table></div>
+<p>Here “training” initially means full-parameter dense pretraining. SFT, LoRA, continued pretraining, MoE, loops, and RL require modifications described below.</p>
+<h2 id="serving">Size serving with capacity measured under the SLO</h2>
+<p>Define <code>q_SLO</code> as the maximum sustainable arrival rate <strong>per complete serving replica</strong> for a specified workload and target fraction of compliant requests. A replica may span several GPUs. Measure it with open-loop arrivals or replayed traffic, so an overloaded server cannot quietly reduce the offered load by slowing the benchmark client.</p>
+<p>Include queueing in TTFT. Report decode stalls or token deadlines as well as mean TPOT. Two independently good latency percentiles do not necessarily imply that the required fraction of requests satisfies both constraints.</p>
+<p>DistServe explicitly optimizes service rate under TTFT and TPOT constraints, separating prefill and decode placement when useful. Sarathi-Serve instead uses chunked prefill and carefully composed batches to reduce the throughput–latency conflict. These are workload-dependent alternatives, not universal rules that every deployment should separate the two phases. <sup class="citation" id="cite-distserve-1"><a href="#ref-distserve" aria-label="Reference 1: DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving">[1]</a></sup> <sup class="citation" id="cite-sarathi-serve-1"><a href="#ref-sarathi-serve" aria-label="Reference 2: Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve">[2]</a></sup></p>
+<p>ConfluxServe offers a newer comparison: co-executing prefill and decode with different parallelism choices inside a batch. Its evaluation defines request compliance through token deadlines and measures capacity at over 95% attainment. Its reported experiments use a <strong>single instance</strong> on four or eight H100s; global cluster routing is outside that test. This is useful evidence for profiling the right unit, not a measured capacity value for our example. <sup class="citation" id="cite-confluxserve-2026-1"><a href="#ref-confluxserve-2026" aria-label="Reference 3: ConfluxServe: Reconciling Resource Utilization and Parallelism Efficiency across Prefill and Decode in LLM Serving">[3]</a></sup></p>
+<p>For homogeneous replicas, a first sizing rule is:</p>
+<div class="math-block">R_{\mathrm{serve}}=
+\left\lceil\frac{\lambda_{\mathrm{peak}}}{\alpha q_{\mathrm{SLO}}}\right\rceil
++r_{\mathrm{failure}},\qquad
+G_{\mathrm{serve}}=g_{\mathrm{replica}}R_{\mathrm{serve}}.</div>
+
+<p><code>α ≤ 1</code> is an optional operating margin; <code>r_failure</code> reserves whole replicas. If the capacity measurement already includes the desired operating margin, use <code>α = 1</code> rather than discounting it twice. Size failure reserve by the actual failure domain: one GPU, an eight-GPU host, and a zone failure are different events. With zero traffic, the calculator allocates no service replicas; add required idle standby to platform reserve.</p>
+<p>For multiple models, add their independently required replica pools unless measured shared serving supports pooling. For disaggregated serving, profile prefill and decode pools plus KV-transfer bandwidth together. Dividing total tokens per second by a GPU headline throughput does not replace this step.</p>
+<p>KV memory is another admission constraint. PagedAttention improves allocation efficiency, but prompt/output growth still consumes state. Little's law, <code>concurrent requests ≈ arrival rate × residence time</code>, helps check a steady-state trace; it is not a tail-capacity guarantee for bursty arrivals. <sup class="citation" id="cite-pagedattention-1"><a href="#ref-pagedattention" aria-label="Reference 4: Efficient Memory Management for Large Language Model Serving with PagedAttention">[4]</a></sup></p>
+<h2 id="allocation">The concrete fleet split</h2>
+<p>Use these <strong>assumed</strong> inputs:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Quantity</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fleet</td>
+<td>256 H100 SXM GPUs</td>
+</tr>
+<tr>
+<td>Serving replica</td>
+<td>8 GPUs</td>
+</tr>
+<tr>
+<td>Peak arrival rate</td>
+<td>24 requests/s</td>
+</tr>
+<tr>
+<td>Per-replica capacity under the chosen SLO</td>
+<td>4 requests/s</td>
+</tr>
+<tr>
+<td>Operating margin</td>
+<td>80% of that capacity</td>
+</tr>
+<tr>
+<td>Failure reserve</td>
+<td>One complete replica</td>
+</tr>
+<tr>
+<td>Other platform reserve</td>
+<td>8 GPUs for evaluation, deployment work, or other committed use</td>
+</tr>
+<tr>
+<td>Training allocation granularity</td>
+<td>8 GPUs</td>
+</tr>
+</tbody>
+</table></div>
+<p>The calculation is <code>ceil(24 / (0.8 × 4)) + 1 = 9</code> replicas: <strong>72 serving GPUs</strong>. After the separate eight-GPU platform reserve, <strong>176 GPUs remain for training</strong>.</p>
+<p>For a training group size <code>g_t</code>:</p>
+<div class="math-block">G_{\mathrm{train}}=
+g_t\left\lfloor
+\frac{G_{\mathrm{total}}-G_{\mathrm{serve}}-G_{\mathrm{platform}}}{g_t}
+\right\rfloor.</div>
+
+<p>Apply this only when the numerator is nonnegative. Otherwise the serving plan itself is infeasible. Rounding can also leave idle cards that cannot form a required training group. In the example, 176 cards form 22 eight-GPU nodes; this still assumes the necessary inter-node connectivity and placement are available.</p>
+<p>Keeping all other assumptions fixed:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Peak requests/s</th>
+<th>Serving GPUs</th>
+<th>Training GPUs</th>
+<th>Dense parameter bound for 1T training tokens in 30 days, under the compute assumptions below</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>12</td>
+<td>40</td>
+<td>208</td>
+<td>32.0B</td>
+</tr>
+<tr>
+<td>24</td>
+<td>72</td>
+<td>176</td>
+<td>27.1B</td>
+</tr>
+<tr>
+<td>48</td>
+<td>128</td>
+<td>120</td>
+<td>18.5B</td>
+</tr>
+<tr>
+<td>96</td>
+<td>248</td>
+<td>0</td>
+<td>No training allocation</td>
+</tr>
+<tr>
+<td>120</td>
+<td>312 required</td>
+<td>Infeasible</td>
+<td>Serving plus reserve exceeds the fleet</td>
+</tr>
+</tbody>
+</table></div>
+<p>The allocation must be recalculated when traffic changes. A percentage that looked comfortable at 24 requests/s can leave no training gang at 96 requests/s under these assumptions.</p>
+<h2 id="compute">Convert available time into useful model computation</h2>
+<p>For homogeneous devices and a stable allocation:</p>
+<div class="math-block">C_{\mathrm{available}}=
+G_{\mathrm{train}}F_{\mathrm{peak}}\,
+\mathrm{MFU}_{\mathrm{active}}\,u_{\mathrm{time}}\,T.</div>
+
+<p><code>F_peak</code> is the relevant <strong>dense</strong> peak at the chosen precision, not a sparsity-enabled marketing number. <code>MFU_active</code> is useful modeled training FLOPs divided by peak during active training; <code>u_time</code> covers downtime outside those measured active steps, such as unavailable windows and checkpoint/restart gaps.</p>
+<p>Multiplying these factors requires checking the interval used to measure MFU. If it already includes the same downtime, applying another utilization discount counts that downtime twice. The numerator must also match the training-work estimate below: recomputation can depress MFU, so including it again in a work multiplier would double-count the overhead.</p>
+<p>NVIDIA lists H100 SXM BF16 Tensor Core throughput with a sparsity footnote. This example uses approximately <strong>989 TFLOP/s dense BF16</strong>, rather than the roughly 1,979 TFLOP/s sparse figure. Actual sustained performance must come from the intended model and parallel configuration. <sup class="citation" id="cite-h100-spec-1"><a href="#ref-h100-spec" aria-label="Reference 5: H100 GPU">[5]</a></sup></p>
+<p>Assume 40% active MFU, 90% time availability, and 30 days:</p>
+<div class="math-block">C=176\times989\cdot10^{12}\times0.40\times0.90
+\times(30\times86400)
+=1.6242\cdot10^{23}\ \mathrm{FLOPs}.</div>
+
+<p>For time-varying allocation, integrate achieved useful throughput over the available windows. Equal aggregate GPU-hours can deliver different progress when one allocation is fragmented, repeatedly preempted, or too small for a model-parallel gang. Mixed GPU fleets need calibrated group throughput; summing vendor peaks hides stragglers and communication.</p>
+<h2 id="parameters">Infer parameters only after specifying the data budget</h2>
+<p>For a dense Transformer, the familiar parameter-multiply approximation is:</p>
+<div class="math-block">C_{\mathrm{required}}\approx 6ND.</div>
+
+<p>It counts roughly one forward and two backward matrix-multiply equivalents. Long-context attention adds work; see the <a href="sparse-attention-cost.html#flops">attention cost model</a>. The calculator uses an explicit correction <code>κ ≥ 1</code>:</p>
+<div class="math-block">N_{\mathrm{compute}}=\frac{C_{\mathrm{available}}}{6\kappa D}.</div>
+
+<p>This correction and MFU must use a consistent numerator. If MFU was already computed using the 6ND proxy and measured elapsed time, it already absorbs omitted work; do not then charge the same omission through <code>κ</code>. Prefer direct tokens/s measurements for a shortlisted model.</p>
+<p>At <strong>D = 1 trillion tokens and κ = 1</strong>, the example gives <strong>27.07B dense parameters</strong>. This is a compute screening bound under the assumptions, not a validated training configuration. A 70B model on the same 1T tokens requires <strong>77.58 days</strong>, before any additional cost not captured by those inputs.</p>
+<p>If data quantity is a decision variable, suppose instead that <code>D = ρN</code>:</p>
+<div class="math-block">N_{\rho}=\sqrt{\frac{C_{\mathrm{available}}}{6\kappa\rho}},
+\qquad D_\rho=\rho N_\rho.</div>
+
+<p>The Chinchilla study motivates jointly allocating compute to model size and tokens. An illustrative <strong>ρ = 20 tokens/parameter</strong> yields <strong>36.79B parameters and 735.80B tokens</strong> here. Twenty is not a universal minimum, fixed optimum, or quality guarantee. These are <strong>two different plans</strong>: 27.07B with fixed 1T data versus 36.79B with a different data budget. Do not take the smaller number as if they were independent constraints on the same run. <sup class="citation" id="cite-chinchilla-1"><a href="#ref-chinchilla" aria-label="Reference 6: Training Compute-Optimal Large Language Models">[6]</a></sup></p>
+<p>The parameter bound is meaningful only with a data or capability requirement. Tokens differ in quality, repetition, and domain coverage. A single optimizer step would formally count as training, but would say little about the resulting model’s usefulness.</p>
+<h2 id="memory">Check memory per rank, not just total HBM</h2>
+<p>Take a particular mixed-precision Adam layout: BF16 weights (2 bytes), BF16 gradients (2), FP32 master weights (4), and two FP32 moments (8). That is <strong>16 bytes per parameter</strong> before activations and buffers. FP32 gradients, alternative optimizers, and offload change the accounting.</p>
+<p>Under balanced tensor/pipeline partitioning, let <code>p = TP × PP</code> and <code>d = DP</code>. The idealized model-state memory per GPU is:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Sharding</th>
+<th>Bytes per parameter of the local model partition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No ZeRO</td>
+<td>16</td>
+</tr>
+<tr>
+<td>ZeRO-1</td>
+<td><code>4 + 12/d</code></td>
+</tr>
+<tr>
+<td>ZeRO-2</td>
+<td><code>2 + 14/d</code></td>
+</tr>
+<tr>
+<td>ZeRO-3</td>
+<td><code>16/d</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Multiply the coefficient by <code>N/p</code>. ZeRO stages partition optimizer state, then gradients, then parameters. They also change communication and transient materialization, which the state formula does not predict. <sup class="citation" id="cite-zero-1"><a href="#ref-zero" aria-label="Reference 7: ZeRO: Memory Optimizations Toward Training Trillion Parameter Models">[7]</a></sup></p>
+<p>For the 176 training GPUs, choose <strong>TP = 8, PP = 1, DP = 22</strong>, with ZeRO-1. Suppose profiling has left a <strong>40 GiB per-rank model-state budget after activations, workspaces, and safety reserve</strong>:</p>
+<div class="math-block">N_{\mathrm{state}}=
+\frac{40\cdot2^{30}\cdot8}{4+12/22}
+=75.59\cdot10^9.</div>
+
+<p>This state bound is larger than the 27.07B compute bound. Memory therefore does not bind first <strong>in this assumed layout</strong>. With no ZeRO and the same budget, the state bound is only <strong>21.47B</strong>.</p>
+<p>Actual feasibility requires the maximum-memory rank, the largest gathered layer, optimizer/update peaks, activation shape, pipeline imbalance, and supported parallel divisibility. Megatron's analysis explains why TP, PP, and DP must be chosen with topology and scheduling together. A cluster-wide sum of “free HBM” is not enough. <sup class="citation" id="cite-megatron-scaling-1"><a href="#ref-megatron-scaling" aria-label="Reference 8: Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM">[8]</a></sup></p>
+<p><code>min(compute bound, model-state bound)</code> is an initial screening rule. A representative warmed-up training segment at the intended sequence length, microbatch, and checkpointing setting can then supply step time and peak memory to replace the rough bounds.</p>
+<h2 id="calculator">Try the assumptions, including infeasible cases</h2>
+<section class="experiment fleet-experiment" data-demo="fleet-budget" aria-labelledby="fleet-title">
+<span class="evidence-label">Conditional planning arithmetic</span>
+<h3 id="fleet-title">Reserve the service, then budget the training.</h3>
+<p class="experiment-intro">Defaults reproduce the article’s illustrative 256-H100 case. Replace serving capacity and MFU with your measurements. A 40 GiB state budget is what remains after activations, buffers, and safety reserve.</p>
+<div class="fleet-inputs js-only"><fieldset><legend>Serving and fleet</legend><div class="fleet-field-grid"><label><span>Total GPUs</span><input name="totalGpus" type="number" value="256" min="1" max="1000000" step="1" required></label><label><span>GPUs per serving replica</span><input name="replicaGpus" type="number" value="8" min="1" max="1000000" step="1" required></label><label><span>Peak requests / second</span><input name="peakRps" type="number" value="24" min="0" max="1000000" step="any" required></label><label><span>SLO capacity / replica (requests/s)</span><input name="replicaRps" type="number" value="4" min="0" max="1000000" step="any" required></label><label><span>Operating capacity (%)</span><input name="margin" type="number" value="80" min="0" max="100" step="any" required></label><label><span>Failure reserve (replicas)</span><input name="failureReplicas" type="number" value="1" min="0" max="1000000" step="1" required></label><label><span>Other reserved GPUs</span><input name="platformGpus" type="number" value="8" min="0" max="1000000" step="1" required></label></div></fieldset><fieldset><legend>Training time and useful compute</legend><div class="fleet-field-grid"><label><span>Training window (days)</span><input name="days" type="number" value="30" min="0" max="1000000" step="any" required></label><label><span>Dense peak / GPU (TFLOP/s)</span><input name="peakTflops" type="number" value="989" min="0" max="1000000" step="any" required></label><label><span>Active MFU (%)</span><input name="mfu" type="number" value="40" min="0" max="100" step="any" required></label><label><span>Available time (%)</span><input name="availability" type="number" value="90" min="0" max="100" step="any" required></label><label><span>Fixed data budget (T tokens)</span><input name="tokensT" type="number" value="1" min="0" max="1000000" step="any" required></label><label><span>Work correction κ</span><input name="workMultiplier" type="number" value="1" min="1" max="1000000" step="any" required></label><label><span>Alternative tokens / parameter</span><input name="tokensPerParam" type="number" value="20" min="0" max="1000000" step="any" required></label></div></fieldset><fieldset><legend>Parallel layout and model-state memory</legend><div class="fleet-field-grid"><label><span>Tensor parallel (TP)</span><input name="tp" type="number" value="8" min="1" max="1000000" step="1" required></label><label><span>Pipeline parallel (PP)</span><input name="pp" type="number" value="1" min="1" max="1000000" step="1" required></label><label><span>State budget / rank (GiB)</span><input name="stateGib" type="number" value="40" min="0" max="1000000" step="any" required></label><label><span>ZeRO state sharding</span><select name="zero"><option value="0">No ZeRO</option><option value="1" selected>ZeRO-1</option><option value="2">ZeRO-2</option><option value="3">ZeRO-3</option></select></label></div></fieldset></div>
+<div class="demo-presets"><button type="button" data-fleet-preset="base">Restore example</button><button type="button" data-fleet-preset="double">Double traffic</button><button type="button" data-fleet-preset="full">No training room</button><button type="button" data-fleet-preset="over">Serving overload</button></div>
+<div class="metric-grid fleet-allocation" role="status" aria-live="polite"><div><strong data-result="serving">72</strong><span>Required serving GPUs, including failure reserve</span></div><div><strong data-result="platform">8</strong><span>Other platform-reserve GPUs</span></div><div><strong data-result="training">176</strong><span>Training GPUs</span></div><div><strong data-result="stranded">0</strong><span>Unused GPUs after group rounding</span></div></div>
+<div class="fleet-bar" aria-hidden="true"><span data-fleet-bar="serving" style="width:28.125%"></span><span data-fleet-bar="platform" style="width:3.125%"></span><span data-fleet-bar="training" style="width:68.75%"></span><span data-fleet-bar="stranded" style="width:0%"></span></div>
+<p class="experiment-explanation" data-result="status" role="status" aria-live="polite">9 serving replicas; TP 8 × PP 1 × DP 22; 1.624 × 10²³ useful modeled FLOPs. The fixed-data screen is compute-limited.</p>
+<div class="metric-grid fleet-bounds" role="status" aria-live="polite"><div><strong data-result="compute">27.07B</strong><span>Fixed-data compute bound</span></div><div><strong data-result="state">75.59B</strong><span>Idealized model-state bound</span></div><div><strong data-result="screened">27.07B</strong><span>Smaller of those two bounds</span></div><div><strong data-result="ratio">36.79B</strong><span>Alternative data-ratio plan, state-capped</span></div><div><strong data-result="ratioTokens">735.80B</strong><span>Training tokens in that alternative</span></div><div><strong data-result="days70">77.58</strong><span>Compute-only days for 70B at fixed data</span></div></div>
+<p class="experiment-footnote">Dense full-parameter pretraining only; homogeneous devices, balanced TP/PP, CP=1, and idealized ZeRO model-state sharding. Assumes BF16 weights/gradients and FP32 master weights/Adam moments. The data-ratio plan changes the data budget; it is not an additional bound on the fixed-data run. 70B time ignores memory feasibility. No task-quality, queueing, activation, topology, or hardware performance is simulated. MFU and κ must use the same FLOP convention.</p>
+</section>
+
+<p>The model uses decimal <strong>B = 10⁹ parameters</strong>, <strong>T = 10¹² tokens</strong>, and binary <strong>GiB = 2³⁰ bytes</strong>. TFLOP/s uses 10¹² FLOP/s. The explicit attention/work multiplier defaults to one; the resulting example deliberately exposes the simple 6ND estimate.</p>
+<p>Download the <a href="resources/gpu_budget.py">standalone Python calculator</a>. It implements the same assumptions, uses only the standard library, and prints the fleet allocation and both parameter estimates. It performs arithmetic; it does not submit a training job or benchmark hardware.</p>
+<pre><code>python gpu_budget.py --total-gpus 256 --peak-rps 24 \
+  --replica-rps 4 --replica-gpus 8 --days 30 --tokens-t 1
+</code></pre>
+<p>The full parameter set is available with <code>--help</code>. Saving the workload profile and measured training step beside the output makes a planning decision reproducible. That makes the inputs reviewable when traffic, software, or the target model changes.</p>
+<h2 id="variants">Estimating costs for MoE, loops, and fine-tuning</h2>
+<p>For MoE, <strong>total parameters</strong> largely determine weight/optimizer residency; <strong>activated computation</strong> better approximates arithmetic. Shared experts, attention, routing, and expert imbalance add terms. For a 200B total / 20B active MoE, compute cost and model-state memory need separate estimates; the two parameter counts are not interchangeable. Expert-parallel sharding also changes which DP group owns each state.</p>
+<p>For looped models, tied weights save unique parameter storage but repeated core visits still execute arithmetic and may retain separate state. A “compute-equivalent dense size” is neither the checkpoint size nor a guarantee of its knowledge capacity.</p>
+<p>For SFT and continued pretraining, the incremental data budget can be much smaller, but the base model still occupies memory. LoRA saves trainable optimizer state; forward execution, much of backward propagation through the frozen backbone, activations, and base weights remain. Substituting only adapter parameters into <code>6ND</code> is incorrect.</p>
+<p>These distinctions connect directly to the <a href="latent-reasoning.html">latent-reasoning implementation guide</a> and the <a href="looped-transformers.html">Looped Transformer cost analysis</a>.</p>
+<h2 id="rl">If “inference” means RL rollout, use a pipeline model</h2>
+<p>If “inference” means RL rollout, the allocation needs a different model. Customer traffic has a service commitment; rollouts supply a learning pipeline. That pipeline also pays for learner updates, reward/verifier work, any reference or critic, environments, and policy synchronization. The dense-pretraining budget has not covered them.</p>
+<p>HybridFlow/verl explicitly studies placement and actor resharding between generation and training. Colocation can reuse memory across phases; separate pools can overlap work but duplicate states or incur transfer cost. The best allocation depends on the actual dataflow. <sup class="citation" id="cite-hybridflow-1"><a href="#ref-hybridflow" aria-label="Reference 9: HybridFlow: A Flexible and Efficient RLHF Framework">[9]</a></sup></p>
+<p>For a synchronous iteration, write the dependent stage times explicitly. For an asynchronous pipeline, a first balancing condition is:</p>
+<div class="math-block">G_r q_r\approx\frac{G_\ell q_\ell}{e}.</div>
+
+<p><code>q_r</code> is produced rollout tokens/s/GPU; <code>q_ℓ</code> is processed learner tokens/s/GPU; <code>e</code> is the number of learner passes over each produced token. Convert prompt work and masking into a consistent token-work unit before using the relation.</p>
+<p>As an <strong>illustrative rate example</strong>, <code>q_r = 20</code>, <code>q_ℓ = 400</code>, and <code>e = 4</code> imply <code>G_r/G_ℓ ≈ 5</code>. With 176 cards and eight-card groups, 144 rollout plus 32 learner cards gives capacities of <strong>2,880 versus 3,200 fresh-token equivalents/s</strong>, before auxiliary stages. Those values are not measured GPU benchmarks or a recommended universal ratio.</p>
+<p>Then check reward throughput, environment latency, rollout-length tails, weight-update traffic, bounded policy staleness, and actual memory placement. If the pipeline is synchronous, balancing overlapping rates is insufficient; compare whole-iteration time, including resharding. Neither analysis permits lending the same serving reserve to training while also counting it as immediately available failover capacity.</p>
+<h2 id="elastic">Conditions for borrowing idle serving GPUs</h2>
+<p>An elastic policy can reserve a stable training core and borrow off-peak capacity for checkpointable jobs, data generation, evaluation, or specialized auxiliary work. Reclaim latency and checkpoint/restart time belong in the budget. Monitor serving SLOs under contention; spare arithmetic units do not imply spare HBM bandwidth or network capacity.</p>
+<p>ZO-Curv is an instructive recent proposal: forward-only devices estimate curvature while first-order training continues elsewhere. The paper studies 125M–1.5B models; its main timing counts the training critical path and excludes concurrent curvature evaluations. It also reports a split <strong>four-GPU learner plus four-GPU forward-only pool</strong> on an eight-H100 node. <sup class="citation" id="cite-zo-curv-2026-1"><a href="#ref-zo-curv-2026" aria-label="Reference 10: Accelerating LLM Pretraining with Zeroth-Order Curvature on Idle Serving Compute">[10]</a></sup></p>
+<p>This result concerns time to a target loss. A separate fleet-level comparison is total GPU time against assigning all devices to ordinary training. Live serving also needs an interference test. Capacity that would otherwise sit idle can still have a reclaim cost and a deadline.</p>
+<h2 id="decision">Recompute the split for the model that will actually serve</h2>
+<p>If the new model will serve this workload later, its serving requirements feed back into the allocation. Each candidate size, architecture, and data budget needs its own <code>q_SLO(N)</code> and serving footprint. Recompute the remaining training allocation, then check the deadline again. The smaller model’s request capacity cannot justify the larger model’s future split.</p>
+<p>Beyond Chinchilla-Optimal explicitly includes inference demand and finds regimes favoring smaller models trained longer. Its long-data-ratio experiments also warn against extrapolating a scaling fit far beyond the regime used to estimate it. Training-compute optimality and lifetime cost optimality are different objectives. <sup class="citation" id="cite-beyond-chinchilla-1"><a href="#ref-beyond-chinchilla" aria-label="Reference 11: Beyond Chinchilla-Optimal:Accounting for Inference in Language Model Scaling Laws">[11]</a></sup></p>
+<p>The result can be a short list of candidate configurations, each specifying the model, data, service replicas, parallel layout, predicted finish date, peak memory, measured quality, and uncertainty range. Sweep traffic, active MFU, training availability, and output length. Repeat profiling after changing attention, quantization, speculation, or loop count; their effect on service capacity can change the allocation itself.</p>
+<p>For the stated example, the arithmetic answer is <strong>72 serving GPUs, eight platform-reserve GPUs, and 176 training GPUs; about 27.1B dense parameters on 1T tokens in 30 days under the stated compute assumptions</strong>. The allocation still needs validation through workload replay and a representative training run with the chosen model.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-distserve"><a class="ref-title" href="https://arxiv.org/html/2401.09670v3">DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving</a> · 2024 <a class="ref-back" href="#cite-distserve-1" aria-label="Back to citation 1.1">↩</a></li><li id="ref-sarathi-serve"><a class="ref-title" href="https://arxiv.org/html/2403.02310v2">Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve</a> · 2024 <a class="ref-back" href="#cite-sarathi-serve-1" aria-label="Back to citation 2.1">↩</a></li><li id="ref-confluxserve-2026"><a class="ref-title" href="https://arxiv.org/html/2610.37810v1">ConfluxServe: Reconciling Resource Utilization and Parallelism Efficiency across Prefill and Decode in LLM Serving</a> · 2026 <a class="ref-back" href="#cite-confluxserve-2026-1" aria-label="Back to citation 3.1">↩</a></li><li id="ref-pagedattention"><a class="ref-title" href="https://arxiv.org/pdf/2309.06180v1">Efficient Memory Management for Large Language Model Serving with PagedAttention</a> · 2023 <a class="ref-back" href="#cite-pagedattention-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-h100-spec"><a class="ref-title" href="https://www.nvidia.com/en-us/data-center/h100/">H100 GPU</a> · Accessed 2026 <a class="ref-back" href="#cite-h100-spec-1" aria-label="Back to citation 5.1">↩</a></li><li id="ref-chinchilla"><a class="ref-title" href="https://arxiv.org/pdf/2203.15556v1">Training Compute-Optimal Large Language Models</a> · 2022 <a class="ref-back" href="#cite-chinchilla-1" aria-label="Back to citation 6.1">↩</a></li><li id="ref-zero"><a class="ref-title" href="https://arxiv.org/pdf/1910.02054">ZeRO: Memory Optimizations Toward Training Trillion Parameter Models</a> · 2019 <a class="ref-back" href="#cite-zero-1" aria-label="Back to citation 7.1">↩</a></li><li id="ref-megatron-scaling"><a class="ref-title" href="https://arxiv.org/pdf/2104.04473v1">Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM</a> · 2021 <a class="ref-back" href="#cite-megatron-scaling-1" aria-label="Back to citation 8.1">↩</a></li><li id="ref-hybridflow"><a class="ref-title" href="https://arxiv.org/html/2409.19256v2">HybridFlow: A Flexible and Efficient RLHF Framework</a> · 2024 <a class="ref-back" href="#cite-hybridflow-1" aria-label="Back to citation 9.1">↩</a></li><li id="ref-zo-curv-2026"><a class="ref-title" href="https://arxiv.org/html/2611.02688v2">Accelerating LLM Pretraining with Zeroth-Order Curvature on Idle Serving Compute</a> · 2026 <a class="ref-back" href="#cite-zo-curv-2026-1" aria-label="Back to citation 10.1">↩</a></li><li id="ref-beyond-chinchilla"><a class="ref-title" href="https://arxiv.org/html/2401.00448v3">Beyond Chinchilla-Optimal:Accounting for Inference in Language Model Scaling Laws</a> · 2023 <a class="ref-back" href="#cite-beyond-chinchilla-1" aria-label="Back to citation 11.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="sparse-attention-cost.html"><small>Previous post</small>Sparse Attention: Training and Inference Cost</a><a href="slime-verl.html"><small>Next post</small>slime and verl: Scheduling, Policy Lag, and Recovery</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>

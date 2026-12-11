@@ -1,0 +1,19 @@
+<section class="experiment" data-demo="rl-fleet" aria-labelledby="rl-fleet-title">
+<span class="evidence-label">同一卡池，不同阶段耗时</span>
+<h3 id="rl-fleet-title">Overlap 要先偿还拆分 64 张卡的代价。</h3>
+<p class="experiment-intro">假设 rollout 和学习分别独占 64 张卡时需要 120 s、60 s。按八卡组分配，保持 learner 收到的有效 batch 不变。这些是教学假设。</p>
+<div class="demo-presets" role="group" aria-label="调度教学场景"><button type="button" data-rl-preset="base">默认 / 线性 scaling</button><button type="button" data-rl-preset="sublinear">次线性 scaling</button><button type="button" data-rl-preset="discard">额外丢弃 25% group</button></div>
+<div class="experiment-controls">
+<label><span>Rollout 卡量<output data-value="rolloutGpus">40 / 64</output></span><input name="rolloutGpus" aria-label="分给 rollout 的 GPU 数" type="range" min="8" max="56" step="8" value="40"></label>
+<label><span>Scaling exponent β<output data-value="beta">1.00</output></span><input name="beta" aria-label="两个阶段的 scaling exponent" type="range" min="0.4" max="1" step="0.05" value="1"></label>
+<label><span>分卡模式额外丢弃 group 比例<output data-value="discardPct">0%</output></span><input name="discardPct" aria-label="分卡模式额外丢弃 group 百分比" type="range" min="0" max="50" step="5" value="0"></label>
+<label><span>同卡每 batch 额外开销<output data-value="colocateOverhead">12 s</output></span><input name="colocateOverhead" aria-label="同卡每 batch 额外开销，秒" type="range" min="0" max="60" step="1" value="12"></label>
+<label><span>分卡每 batch 额外开销<output data-value="splitOverhead">8 s</output></span><input name="splitOverhead" aria-label="分卡每 batch 额外开销，秒" type="range" min="0" max="60" step="1" value="8"></label>
+</div>
+<p class="rl-allocation" data-result="allocation">40 张 rollout · 24 张 learner</p>
+<div class="rl-fleet-bar" aria-hidden="true"><i data-rl-bar="rollout" style="width:62.5%"></i><i data-rl-bar="learner" style="width:37.5%"></i></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="colocate">192 s</strong><span>全卡串行周期</span></div><div><strong data-result="split">200 s</strong><span>分卡稳态周期</span></div><div><strong class="is-negative" data-result="speed">0.96×</strong><span>串行时间 / 分卡时间；小于 1 表示更慢</span></div></div>
+<p class="experiment-explanation" data-result="detail">分卡后：rollout 192 s，learner 160 s。首个 batch 360 s；后续节拍 200 s。</p>
+<p class="experiment-explanation" data-result="best">本模型七种合法分配中最快：40 张 rollout / 24 张 learner，每个 retained batch 200 s。</p>
+<p class="experiment-footnote">β = 1 表示理想线性 scaling；β 越小，加卡的边际收益越低。模型假设被丢弃 group 与保留 group 的平均生成成本相同，额外开销逐 batch 发生且不能 overlap，并且 buffer 足够、policy lag 可接受。没有保证模型能装下、拓扑可行，也未预测工具长尾或学习质量。</p>
+</section>

@@ -1,0 +1,15 @@
+<section class="experiment" data-demo="infra-mfu" aria-labelledby="infra-mfu-title">
+<span class="evidence-label">有效工作与实际耗时</span>
+<h3 id="infra-mfu-title">MFU 更低，step 也可以更快。</h3>
+<p class="experiment-intro">固定假设的聚合峰值为 1,000 TFLOP/s；稠密基线需要 100 TFLOP，耗时 250 ms。独立调整稀疏 step 必需的模型算量与总耗时。</p>
+<div class="demo-presets" role="group" aria-label="假设的利用率场景"><button type="button" data-infra-preset="base">更快，但 MFU 更低</button><button type="button" data-infra-preset="overhead">开销占主导</button><button type="button" data-infra-preset="optimized">同算量，减少开销</button></div>
+<div class="experiment-controls">
+<label for="infra-work"><span>稀疏模型算量<output data-value="workTf">25 TFLOP</output></span><input id="infra-work" name="workTf" aria-label="稀疏模型每 step 必需算量，单位 TFLOP" type="range" min="10" max="80" step="5" value="25"></label>
+<label for="infra-time"><span>稀疏 step 耗时<output data-value="elapsedMs">100 ms</output></span><input id="infra-time" name="elapsedMs" aria-label="稀疏 step 总耗时，单位毫秒" type="range" min="80" max="400" step="10" value="100"></label>
+</div>
+<div class="infra-time-chart"><p>Step wall time · 固定 400 ms 刻度</p><div class="infra-time-row"><span>稠密</span><span class="infra-time-track" aria-hidden="true"><i style="width:62.5%"></i></span><span>250 ms</span></div><div class="infra-time-row"><span>稀疏</span><span class="infra-time-track" aria-hidden="true"><i data-infra-bar="sparse" style="width:25%"></i></span><span data-result="sparseTime">100 ms</span></div></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="denseMfu">40.0%</strong><span>稠密 MFU</span></div><div><strong data-result="sparseMfu">25.0%</strong><span>稀疏 MFU</span></div><div><strong data-result="speed">2.50×</strong><span>稠密耗时 / 稀疏耗时</span></div></div>
+<p class="experiment-explanation" data-result="meaning">这次稀疏 step 更快，MFU 却更低。应在同等有效工作与质量要求下比较耗时。</p>
+<p class="experiment-explanation" data-result="accounting">若计入没有执行的稠密工作，会得到 100.0%，而稀疏模型的实际口径是 25.0%。前者是 dense-equivalent 口径，不能当作 MFU。</p>
+<p class="experiment-footnote">假设算例，不是 DeepSeek 实测。两种情况假定 batch 同样有用、质量达标。模型 FLOPs 在统一精度口径下包含必需的 indexer/compressor 浮点工作。耗时包含暴露开销，是输入值，不是 kernel 性能预测。控件范围保证模型 MFU 不超过 100%。</p>
+</section>

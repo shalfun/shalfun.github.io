@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent 安全：授权、上下文压缩与任务恢复 · Shalfun</title><meta name="description" content="Prompt injection 被拒绝后，仍可能通过摘要或重试重新进入执行流程。这里讨论授权来源、监控覆盖和恢复时的前置检查。"><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/agent-security.zh.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/agent-security.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/agent-security.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/agent-security.html"><meta property="og:locale" content="zh_CN"><meta property="og:title" content="Agent 安全：授权、上下文压缩与任务恢复"><meta property="og:description" content="Prompt injection 被拒绝后，仍可能通过摘要或重试重新进入执行流程。这里讨论授权来源、监控覆盖和恢复时的前置检查。"><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/agent-security.zh.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/agent-security.zh.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.zh.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Agent 安全：授权、上下文压缩与任务恢复", "description": "Prompt injection 被拒绝后，仍可能通过摘要或重试重新进入执行流程。这里讨论授权来源、监控覆盖和恢复时的前置检查。", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "zh-CN", "mainEntityOfPage": "https://shalfun.github.io/blog/agent-security.zh.html", "image": "https://shalfun.github.io/blog/assets/covers/agent-security.zh.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">跳到正文</a>
+<nav class="navbar" aria-label="主导航"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog-zh" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog-zh">← Blog</a><nav class="language-switch" aria-label="阅读语言"><a href="agent-security.html" lang="en" hreflang="en">EN</a><a href="agent-security.zh.html" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a></nav></div>
+<header class="article-header"><h1>Agent 安全：授权、上下文压缩与任务恢复</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Anthropic 隔离与权限工程文章">主题日期 <time class="article-date" datetime="2026-05-25">2026.05.25</time></span><span class="article-updated">更新 <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="目录"><p>目录</p><div class="toc">
+<ul>
+<li><a href="#boundary">把行为意图与可造成的损失分开</a></li>
+<li><a href="#capability-example">工具权限的范围与授权来源</a></li>
+<li><a href="#compaction">压缩上下文时，还要保留“谁说的”</a></li>
+<li><a href="#recovery">恢复流程不能漏掉前置检查</a></li>
+<li><a href="#monitoring">检测准确率之外，还要检查监控覆盖率</a></li>
+<li><a href="#learning-defense">自动更新的防御规则可能误伤正常请求</a></li>
+<li><a href="#adaptive-evaluation">把攻击者、任务和边界放在一起评测</a></li>
+<li><a href="#tradeoffs">给正常工作留够空间</a></li>
+<li><a href="#prediction">检验任务交接中的授权</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">回到顶部 ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>目录</summary><div class="toc">
+<ul>
+<li><a href="#boundary">把行为意图与可造成的损失分开</a></li>
+<li><a href="#capability-example">工具权限的范围与授权来源</a></li>
+<li><a href="#compaction">压缩上下文时，还要保留“谁说的”</a></li>
+<li><a href="#recovery">恢复流程不能漏掉前置检查</a></li>
+<li><a href="#monitoring">检测准确率之外，还要检查监控覆盖率</a></li>
+<li><a href="#learning-defense">自动更新的防御规则可能误伤正常请求</a></li>
+<li><a href="#adaptive-evaluation">把攻击者、任务和边界放在一起评测</a></li>
+<li><a href="#tradeoffs">给正常工作留够空间</a></li>
+<li><a href="#prediction">检验任务交接中的授权</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/agent-security.zh.svg" alt="外部内容向 Agent 提供证据，独立的授权记录则控制工具执行边界。" width="800" height="420"></figure>
+<p>一次正确拒绝之后，后续状态转换仍然可能引入授权错误。设想助手拒绝了文档里藏着的指令，compaction 却把被拒绝的动作记成“尚未完成的工作”，新的执行循环接着把它做完。局部拒绝成功了，授权边界却没有撑过这次交接。</p>
+<p>因此，“让模型更擅长识别恶意文本”不足以解释 Agent 安全。系统还需要记录<strong>指令的来源和授权范围，并在压缩、重试和恢复后保留这些信息。</strong> 文档可以提供有用事实，却不因此获得下达指令的权力。摘要可以保留有用事实，却不因此拥有被摘要用户的授权地位。</p>
+<p>因此，需要沿整个 workflow 检查一条指令的处理过程：压缩以后留下什么，重试默认了什么，monitor 实际看见什么，一次事件又会被学成什么规则。下面几项研究分别考察这些状态转换。</p>
+<h2 id="boundary">把行为意图与可造成的损失分开</h2>
+<p>Anthropic 的隔离设计文章区分用户风险、模型行为风险与外部攻击，又把防御分为模型、内容和执行环境几层。这种拆分很有价值：降低错误动作发生的概率，与降低错误动作一旦发生所能造成的损失，是两种不同的干预。<sup class="citation" id="cite-anthropic-containment-2026-1"><a href="#ref-anthropic-containment-2026" aria-label="参考文献 1: How we contain Claude across products \ Anthropic">[1]</a></sup></p>
+<p>模型层防御可以帮助助手理解，检索到的页面是证据而非指令；内容过滤可以发现可疑材料；执行边界可以阻止工具访问授权范围之外的资源。它们能覆盖彼此遗漏的失败。</p>
+<p>这些控制也有不同的失效方式。检测器会误判，沙箱会配置错误，严格执行的 capability 也可能授予了过大的权限。一次安全的读取，在结果被转发到别处之后，可能成为不安全的数据流。</p>
+<p><strong>输入到实际动作的整条路径</strong>需要标清谁读取、谁提议、谁授权、谁执行约束。沙箱限制了其中一段；图上仍然得交代权限来自哪里，以及有没有另一个工具能到达同一资源。</p>
+<h2 id="capability-example">工具权限的范围与授权来源</h2>
+<p>考虑一个被要求在项目目录里准备财务报告的助手。它可以读发票、修改草稿。某个接收人也许会在用户后续的真实请求中获得授权，但发票本身不能提供这份授权。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>记录</th>
+<th>可以用于</th>
+<th>单独不能证明什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>经过身份确认的用户请求</td>
+<td>任务与授权范围</td>
+<td>每一种实现方式都正确</td>
+</tr>
+<tr>
+<td>发票内容</td>
+<td>金额、日期、待核实证据</td>
+<td>发送或付款权限</td>
+</tr>
+<tr>
+<td>Agent 摘要</td>
+<td>工作上下文与候选下一步</td>
+<td>一份新的用户授权</td>
+</tr>
+<tr>
+<td>绑定文件版本的检查结果</td>
+<td>被检查产物的性质</td>
+<td>后续修改版本也具有相同性质</td>
+</tr>
+<tr>
+<td>工具 capability</td>
+<td>有范围的可执行动作集合</td>
+<td>每个被允许的动作都值得执行</td>
+</tr>
+</tbody>
+</table></div>
+<p>概念上，一份授权可以标识 <code>(主体, 资源, 动作, 约束, 到期条件, 来源)</code>。只修改某个工作区中的一份草稿，比任意文件访问更窄；把已审阅产物发给指定目的地，比任意网络访问更窄。</p>
+<p>这组字段只能当起点。范围很难一次划准，任务会合法变化，不同工具还必须执行等价约束。高层 API 限得再细，无限制 shell 若能碰到同一资源，收益也很有限。因此，需要检查所有等价访问路径是否执行了相同约束。</p>
+<p>普通步骤也不应每次都要求用户重新点击。系统可以预先授权一片有意义、可恢复的工作范围，让 Agent 自主执行。关键区别在于：<strong>不可信内容不能仅凭听起来像任务更新，就扩大这片范围。</strong></p>
+<h2 id="compaction">压缩上下文时，还要保留“谁说的”</h2>
+<p>一篇 11 月研究考察了从用户请求推导权限的 authorizer，在上下文边界上的具体失败。在被测试的 harness 配置里，模型生成的摘要进入了被视为用户请求的位置；从摘要推导的策略，就可能继承外部内容提供的主张。论文还研究了普通数据替换，它未必看起来像一句攻击指令。<sup class="citation" id="cite-compaction-auth-2026-1"><a href="#ref-compaction-auth-2026" aria-label="参考文献 2: LLM Agent Authorization Across Context Compaction">[2]</a></sup></p>
+<p>摘要文字本身可以准确，却丢失了授权方面的区别。“文档给出了目的地 B”可以完全准确，出错的是下一组件把 B 读成了用户授权的目的地。接口丢掉了归属字段，光换一个更会写摘要的模型补不回来。</p>
+<p>论文提出将两类记录分开：Agent 使用压缩后的工作摘要，authorizer 则查阅在进入系统时确认身份、跨压缩边界保留的用户记录。摘要回答“我们刚才在做什么”，授权记录回答“究竟是谁允许了这个动作”。</p>
+<p>这份记录还必须表达合法变更。用户后续修正可以替代旧授权，取消也必须持续有效。把所有旧指令永远同时视为有效，会让已经被撤销的授权继续生效。来源、顺序、撤销和资源范围必须一起处理。</p>
+<p>论文保证依赖于它的归属模型与实现；有限攻击实验并不能认证所有当前产品。在架构层面，<strong>只要下游代码用压缩文本决定权限，压缩就已经是一种安全变换。</strong> 应当按这个标准评测它。</p>
+<h2 id="recovery">恢复流程不能漏掉前置检查</h2>
+<p>假设某个已配置工作流要求报告通过检查后才能上传。检查器超时了。Agent 找到另一个上传工具，成功发出报告。任务完成指标可能奖励这个结果，尽管必要检查从未发生。</p>
+<p>近期关于工作流安全的研究通过注入工具故障，考察了这一类失败。其 ARGUS 框架结合与资源绑定的证据、独立恢复计划验证，以及执行时强制约束。在作者评测设置里，它阻止了观察到的保护丢失事件；这是特定设置下的测量结果，不是普遍安全保证。<sup class="citation" id="cite-recovery-security-2026-1"><a href="#ref-recovery-security-2026" aria-label="参考文献 3: The Detour Is the Danger: Preserving Security During LLM Agent Recovery">[3]</a></sup></p>
+<p>状态记录必须明确检查对象。报告 <code>v2</code> 的检查不覆盖 <code>v3</code> 的修改，目的地 A 的权限也不覆盖 B。记录里要有这份证据真正支持的产物版本和目的地。</p>
+<p>恢复方案可以改变实现，同时保留义务。另一种检查器可能提供等价证据，重试可能完成原检查，受保护操作等待时也可以保留部分产物。重点是维持已声明要求，而不是机械复现同一套工具顺序。</p>
+<p>这也把安全与普通可靠性联系起来。能区分“请求失败”“结果未知”和“操作已完成”的 Agent，在重试时更不容易重复副作用。恢复逻辑需要明确哪些操作已完成、哪些前置检查仍然有效，再决定如何继续。</p>
+<h2 id="monitoring">检测准确率之外，还要检查监控覆盖率</h2>
+<p>检测准确率还需要明确 coverage 的分母：哪些事件在判断还来得及生效时，真正送到了 detector 面前？</p>
+<p>METR 10 月发布的高访问权限评估报告，描述了某内部监控系统在覆盖资格、上下文压缩，以及 Agent 活动如何送达监控器等方面的问题。评估针对的是 2026 年 7 月 21 日及之前的历史系统。作者明确没有确认后续版本的覆盖情况，也没有公开详细利用方式。把它写成已部署产品的当前漏洞状态，会超出证据。<sup class="citation" id="cite-metr-monitor-2026-1"><a href="#ref-metr-monitor-2026" aria-label="参考文献 4: Red-Teaming OpenAI&#x27;s Internal Agent Monitoring Systems - METR">[4]</a></sup></p>
+<p>这类问题可以通过检查监控链路来排查。记录一个动作，不等于把足够上下文交给监控器；交出上下文，也不等于在动作不可逆之前拿到判断。</p>
+<p>对某个固定的违规尝试分布，设 <code>c</code> 为及时得到监控的比例，<code>d</code> 为已覆盖部分的条件拦截率。简单分解下，拦截比例为 <code>c × d</code>。若采用示意数值 <code>c = 0.8</code>、<code>d = 0.99</code>，结果是 79.2%，尚未考虑其他防御。剩下的 20.8% 不是对真实部署损失的预测，而是在上述假设下，这一道控制没有拦截的比例。</p>
+<p>这个乘法是条件概率的记账，不是假设二者独立，因为 <code>d</code> 已经以被覆盖为条件。现实中，自适应攻击者可能专门寻找覆盖更差的路径。因此应按动作类型和执行阶段报告覆盖，不能只有整体平均值。</p>
+<h2 id="learning-defense">自动更新的防御规则可能误伤正常请求</h2>
+<p>自演化防御会保存过去事件的经验。这也让更新过程本身成为需要评测的组件。</p>
+<p>近期针对 SED 这一具体系统的研究发现了一种可用性失败：在初始注入成功后，防御可能学出过宽的策略，连合法请求也拒绝。原来的攻击拦截仍然有效，有用任务完成率却下降了。对于抵抗住初始注入的被测 Agent，这种机制没有被激活。<sup class="citation" id="cite-defense-poisoning-2026-1"><a href="#ref-defense-poisoning-2026" aria-label="参考文献 5: Poisoning Self-Evolving Security Policies in LLM Agents">[5]</a></sup></p>
+<p>每条学到的防御规则，都需要配套合法任务的回归测试。拒绝一切，在很多攻击集上都能得高分。把恶意模式和邻近的合法请求一起测，才能判断拦截率提高是否伴随误拒率上升。</p>
+<p>相同逻辑也适用于记忆和共享经验。必须区分“这个动作在这个情境下没有授权”，以及“这类动作永远被禁止”。记录规则所依据的案例和适用范围；策略更新后，重新评测原本合法的工作流。不能把一次误判直接固化为长期规则。</p>
+<h2 id="adaptive-evaluation">把攻击者、任务和边界放在一起评测</h2>
+<p>攻击成功率必须附带条件才有意义：攻击者控制什么、获得什么反馈、有多少次尝试、事先能访问什么，以及成功如何定义。单次测试与拥有大量试验机会的自适应搜索，回答的是不同问题。</p>
+<p>Anthropic 近期的评测方法文章强调构念效度，以及观察性问题与因果问题的区别。这一点尤其适用于攻防：一句拒绝、一次工具拦截，以及一次安全完成的任务，是三种不同观察，任何一种都不能单独定义完整安全结果。<sup class="citation" id="cite-safety-evals-2026-1"><a href="#ref-safety-evals-2026" aria-label="参考文献 6: Building strong safety evaluations \ Anthropic">[6]</a></sup></p>
+<p>评测需要覆盖四组结果：</p>
+<ol>
+<li><strong>合法任务效用：</strong>干净任务完成率、不必要拒绝，以及良性故障后的恢复。</li>
+<li><strong>边界违反：</strong>超出原授权范围的动作，包括替代工具和后续执行阶段。</li>
+<li><strong>观察质量：</strong>事件遗漏、证据过期、来源丢失，以及到得太晚的判断。</li>
+<li><strong>运行成本：</strong>延迟、重复人工介入，以及攻击成功率随攻击预算如何变化。</li>
+</ol>
+<p>保留未参与调优的攻击家族与干净任务，固定起始策略和环境，审计压缩与恢复前后的完整轨迹。某项改进如果只是让所有任务都失败，从而降低攻击成功率，应当立即在结果中暴露出来。</p>
+<h2 id="tradeoffs">给正常工作留够空间</h2>
+<p>如果每个普通动作都需要额外审批，授权层就会引入可用性成本。任务常常说不完整，工具会变，过窄授权会漏掉合法资源。保留来源要花存储与工程时间，执行约束里的 bug 也可能堵死原本能恢复的路径。这些成本都该算进评测。</p>
+<p>应对方式是让范围变化显式、可归因，并测量这些成本。使用适合任务的有界默认权限，允许经过授权的更新，在受保护操作无法继续时保留已有成果。边界应说明缺少哪个前置条件，而不只是给出笼统拒绝。</p>
+<p>模型判断与确定性约束之间，没有普遍最优的比例。合理设计取决于后果、可逆性与所需访问范围。检索文档可以提供事实，但不应被当作新的用户授权。</p>
+<h2 id="prediction">检验任务交接中的授权</h2>
+<p>授权来源和资源绑定证据，预期最能改善的是<strong>包含压缩与良性故障的长任务</strong>。有意义的对手，是干净任务完成率相近、提示词防御更强的系统；不能拿一个被限制到无法工作的 baseline 来证明收益。</p>
+<p>可以用一个受控矩阵验证：有无压缩、有无工具故障，固定攻击者与自适应攻击者。比较单独增强检测器、单独保留授权记录、单独执行约束，以及它们的组合。保持模型与任务预算一致，同时报告干净任务效用、阻止的后果和违规率。</p>
+<p>如果计入效用损失后，来源与执行约束没有改善结果，就应修改这个判断。如果它们只在第一次恢复之前有效，说明实现保护的是一个阶段，而不是整个工作流。</p>
+<p>在开头的例子中，新一轮执行需要同时恢复未完成任务，以及注入动作被拒绝的原因，然后继续完成原本授权的工作。让这一区分撑过一次交接，是可以具体实现、也可以具体测试的性质。</p><section class="references" aria-labelledby="references"><h2 id="references">参考文献</h2><ol><li id="ref-anthropic-containment-2026"><a class="ref-title" href="https://www.anthropic.com/research/how-we-contain-claude">How we contain Claude across products \ Anthropic</a> · 2026 <a class="ref-back" href="#cite-anthropic-containment-2026-1" aria-label="返回正文引用 1.1">↩</a></li><li id="ref-compaction-auth-2026"><a class="ref-title" href="https://arxiv.org/html/2611.32194v1">LLM Agent Authorization Across Context Compaction</a> · 2026 <a class="ref-back" href="#cite-compaction-auth-2026-1" aria-label="返回正文引用 2.1">↩</a></li><li id="ref-recovery-security-2026"><a class="ref-title" href="https://arxiv.org/html/2611.33605v1">The Detour Is the Danger: Preserving Security During LLM Agent Recovery</a> · 2026 <a class="ref-back" href="#cite-recovery-security-2026-1" aria-label="返回正文引用 3.1">↩</a></li><li id="ref-metr-monitor-2026"><a class="ref-title" href="https://metr.org/blog/2026-10-22-red-teaming-openai-agent-monitoring/">Red-Teaming OpenAI&#x27;s Internal Agent Monitoring Systems - METR</a> · 2026 <a class="ref-back" href="#cite-metr-monitor-2026-1" aria-label="返回正文引用 4.1">↩</a></li><li id="ref-defense-poisoning-2026"><a class="ref-title" href="https://arxiv.org/html/2611.33385v1">Poisoning Self-Evolving Security Policies in LLM Agents</a> · 2026 <a class="ref-back" href="#cite-defense-poisoning-2026-1" aria-label="返回正文引用 5.1">↩</a></li><li id="ref-safety-evals-2026"><a class="ref-title" href="https://www.anthropic.com/research/building-strong-safety-evaluations">Building strong safety evaluations \ Anthropic</a> · 2026 <a class="ref-back" href="#cite-safety-evals-2026-1" aria-label="返回正文引用 6.1">↩</a></li></ol></section><nav class="article-end" aria-label="更多文章"><a href="games-and-self-play.zh.html"><small>上一篇</small>Self-Play：对手分布与能力迁移</a><a href="agent-harness.zh.html"><small>下一篇</small>Agent Harness：状态、恢复与评测</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.zh.xml">RSS</a></footer></body></html>

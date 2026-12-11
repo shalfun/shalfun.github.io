@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepSeek V4.1 Flash: CSA2, MoE, and Infrastructure Cost · Shalfun</title><meta name="description" content="CSA2 and MoE infrastructure, with VLM mixed-grid batching, CUDA Graph measurements, a long-document CP design, and DCP recovery checks."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/deepseek-v41-infra.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/deepseek-v41-infra.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/deepseek-v41-infra.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/deepseek-v41-infra.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="DeepSeek V4.1 Flash: CSA2, MoE, and Infrastructure Cost"><meta property="og:description" content="CSA2 and MoE infrastructure, with VLM mixed-grid batching, CUDA Graph measurements, a long-document CP design, and DCP recovery checks."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/deepseek-v41-infra.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/deepseek-v41-infra.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/infra-model.js"></script><script defer src="assets/infra-widget.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "DeepSeek V4.1 Flash: CSA2, MoE, and Infrastructure Cost", "description": "CSA2 and MoE infrastructure, with VLM mixed-grid batching, CUDA Graph measurements, a long-document CP design, and DCP recovery checks.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/deepseek-v41-infra.html", "image": "https://shalfun.github.io/blog/assets/covers/deepseek-v41-infra.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="deepseek-v41-infra.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="deepseek-v41-infra.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>DeepSeek V4.1 Flash: CSA2, MoE, and Infrastructure Cost</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="vLLM async RL article covering DeepSeek-V4.1">Topic date <time class="article-date" datetime="2026-11-06">2026.11.06</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#version">Model configuration and cost metrics</a></li>
+<li><a href="#mfu">MFU can fall while the system gets faster</a></li>
+<li><a href="#ced">CED removes most decoder work from prompt processing</a></li>
+<li><a href="#csa2">CSA2 reduces how often the model stores and searches history</a></li>
+<li><a href="#cache">Calculating 890 bytes per token</a></li>
+<li><a href="#kernels">Make the remaining sparse path efficient</a></li>
+<li><a href="#moe">MegaMoE expert-wave scheduling and communication limits</a></li>
+<li><a href="#pipeline">PP now carries shared attention state as well as activations</a></li>
+<li><a href="#training">Training infrastructure has more than attention and A2A to optimize</a></li>
+<li><a href="#training-experiments">VLM training experiments: mixed-grid batching and CUDA Graphs</a></li>
+<li><a href="#packed-csa-training">Packed CSA: document count and launch gaps</a></li>
+<li><a href="#training-cp">Long-document CP: halos, compressed pools, and gradient ownership</a></li>
+<li><a href="#training-recovery">DCP recovery: next-step equivalence at the same topology</a></li>
+<li><a href="#replay">Bounded replay buys persistent-cache savings with approximation</a></li>
+<li><a href="#serving">EPD disaggregation and DSpark speculative decoding</a></li>
+<li><a href="#rl">Async RL improves fleet use while changing the consistency problem</a></li>
+<li><a href="#measurement">Measurement plan</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#version">Model configuration and cost metrics</a></li>
+<li><a href="#mfu">MFU can fall while the system gets faster</a></li>
+<li><a href="#ced">CED removes most decoder work from prompt processing</a></li>
+<li><a href="#csa2">CSA2 reduces how often the model stores and searches history</a></li>
+<li><a href="#cache">Calculating 890 bytes per token</a></li>
+<li><a href="#kernels">Make the remaining sparse path efficient</a></li>
+<li><a href="#moe">MegaMoE expert-wave scheduling and communication limits</a></li>
+<li><a href="#pipeline">PP now carries shared attention state as well as activations</a></li>
+<li><a href="#training">Training infrastructure has more than attention and A2A to optimize</a></li>
+<li><a href="#training-experiments">VLM training experiments: mixed-grid batching and CUDA Graphs</a></li>
+<li><a href="#packed-csa-training">Packed CSA: document count and launch gaps</a></li>
+<li><a href="#training-cp">Long-document CP: halos, compressed pools, and gradient ownership</a></li>
+<li><a href="#training-recovery">DCP recovery: next-step equivalence at the same topology</a></li>
+<li><a href="#replay">Bounded replay buys persistent-cache savings with approximation</a></li>
+<li><a href="#serving">EPD disaggregation and DSpark speculative decoding</a></li>
+<li><a href="#rl">Async RL improves fleet use while changing the consistency problem</a></li>
+<li><a href="#measurement">Measurement plan</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/deepseek-v41-infra.svg" alt="A causal encoder feeds a shared global KV store and a decoder. Three encoder stores and one decoder store support cross-layer reuse; local SWA remains layer-specific." width="800" height="420"></figure>
+<p>Long-running agents repeatedly process new tool results while retaining earlier context. DeepSeek V4.1 Flash addresses this workload through changes to prompt computation, KV storage, sparse indexing, and kernel execution. These mechanisms reduce different parts of the inference cost.</p>
+<p><strong>V4.1 Flash uses pure Compressed Sparse Attention 2, or CSA2; the CSA–HCA mixture belongs to V4.</strong> The distinction affects attribution: a faster CSA kernel reduces execution time for existing work, while sharing indices or stores removes some of that work. <sup class="citation" id="cite-deepseek-v4-1"><a href="#ref-deepseek-v4" aria-label="Reference 1: DeepSeek-V4 Technical Report">[1]</a></sup> <sup class="citation" id="cite-deepseek-v41-report-1"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>The analysis separates required FLOPs, retained bytes, and critical-path time, then examines visual batching, CSA launch overhead, CP, and recovery through a set of <a href="#training-experiments">VLM training experiments</a>.</p>
+<h2 id="version">Model configuration and cost metrics</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Property</th>
+<th>V4.1 Flash disclosure</th>
+<th>Infrastructure consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Backbone</td>
+<td>552B parameters; 40 layers split into a 20-layer causal encoder and 20-layer decoder</td>
+<td>Weight storage and active computation need separate estimates</td>
+</tr>
+<tr>
+<td>Conditional memory</td>
+<td>A further 196B Engram parameters</td>
+<td>Embedding placement, lookup traffic and optimizer state must be budgeted separately</td>
+</tr>
+<tr>
+<td>Activated parameters</td>
+<td>Approximately 8B per input token during prefill; 16B per output token during decode</td>
+<td>Prompt and output capacity require separate sizing</td>
+</tr>
+<tr>
+<td>Global attention</td>
+<td>CSA2; first two backbone layers use SWA only</td>
+<td>Layer sharing and index reuse replace V4's CSA/HCA arrangement</td>
+</tr>
+<tr>
+<td>MoE</td>
+<td>One shared expert plus 384 routed experts per layer; six routed experts selected per token</td>
+<td>Small active work still needs routing and distributed expert capacity</td>
+</tr>
+<tr>
+<td>Context</td>
+<td>Up to 1,048,576 tokens; SWA window 128</td>
+<td>Global cache growth and bounded local state have different lifetimes</td>
+</tr>
+</tbody>
+</table></div>
+<p>These values come from report §§2 and 4.2 and the released configuration. The configuration's three extra draft layers are outside the 40-layer backbone. “552B” does not include the additional 196B Engram tables, and “8B prefill” is not a training parameter count. <sup class="citation" id="cite-deepseek-v41-report-2"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup> <sup class="citation" id="cite-deepseek-v41-config-1"><a href="#ref-deepseek-v41-config" aria-label="Reference 3: DeepSeek-V4.1-Flash — released model configuration">[3]</a></sup></p>
+<p>Four cost measures are relevant: <strong>training time per valid token and target quality; prefill time per uncached token; decode time per accepted output token; and bytes retained or transferred per active/cached session.</strong> A single tokens/s number loses too much of the workload mix for capacity planning.</p>
+<h2 id="mfu">MFU can fall while the system gets faster</h2>
+<p>For a homogeneous GPU pool, a conventional training definition is:</p>
+<div class="math-block">\mathrm{MFU}=
+\frac{F_{\mathrm{model,\ step}}}
+{t_{\mathrm{step}}\,G\,P_{\mathrm{peak}}}.</div>
+
+<p>The numerator counts the declared model's required forward and backward arithmetic; the denominator is elapsed time multiplied by the relevant device peak. PaLM's definition excludes activation rematerialization from model work and discusses HFU as including implementation-dependent executed arithmetic. Optimizer work, accounting scope and precision conventions must also be stated explicitly. <sup class="citation" id="cite-palm-mfu-1"><a href="#ref-palm-mfu" aria-label="Reference 4: PaLM: Scaling Language Modeling with Pathways — MFU and HFU">[4]</a></sup></p>
+<p>Three implications matter for CSA2:</p>
+<ol>
+<li><strong>Unexecuted dense interactions cannot be counted as sparse model work.</strong> Doing so inflates the numerator and overstates MFU. A separately labeled dense-equivalent throughput can be useful, but it is not this MFU.</li>
+<li><strong>A learned indexer and compressor are part of the model.</strong> Their required floating-point arithmetic belongs in the stated model-work convention. Top-k comparisons, address calculation, gather/scatter and network transfers mostly require other metrics. Calling all indexer work “overhead excluded from MFU” hides a consequential architecture cost.</li>
+<li><strong>HFU is not a bandwidth or synchronization meter.</strong> A large HFU–MFU gap can reflect recomputation or extra arithmetic. It does not identify gather traffic, idle time or All-to-All as the cause.</li>
+</ol>
+<p>Suppose a hypothetical system has an aggregate peak of 1,000 TFLOP/s. A dense step needs 100 TFLOP and takes 250 ms: MFU is 40%. A sparse step needs 25 TFLOP and takes 100 ms: MFU is 25%, while the step is <strong>2.5× faster</strong>. This comparison assumes equally useful batches and adequate quality; it is arithmetic, not a DeepSeek measurement.</p>
+<section class="experiment" data-demo="infra-mfu" aria-labelledby="infra-mfu-title">
+<span class="evidence-label">Useful work and elapsed time</span>
+<h3 id="infra-mfu-title">A lower MFU can accompany a faster step.</h3>
+<p class="experiment-intro">Fix the hypothetical aggregate peak at 1,000 TFLOP/s. The dense baseline uses 100 TFLOP in 250 ms. Set the sparse step’s required model work and total elapsed time independently.</p>
+<div class="demo-presets" role="group" aria-label="Illustrative utilization scenarios"><button type="button" data-infra-preset="base">Faster, lower MFU</button><button type="button" data-infra-preset="overhead">Overhead dominates</button><button type="button" data-infra-preset="optimized">Same work, less overhead</button></div>
+<div class="experiment-controls">
+<label for="infra-work"><span>Sparse model work<output data-value="workTf">25 TFLOP</output></span><input id="infra-work" name="workTf" aria-label="Required sparse model work in trillions of floating-point operations per step" type="range" min="10" max="80" step="5" value="25"></label>
+<label for="infra-time"><span>Sparse elapsed time<output data-value="elapsedMs">100 ms</output></span><input id="infra-time" name="elapsedMs" aria-label="Total sparse step time in milliseconds" type="range" min="80" max="400" step="10" value="100"></label>
+</div>
+<div class="infra-time-chart"><p>Step wall time · fixed 400 ms scale</p><div class="infra-time-row"><span>Dense</span><span class="infra-time-track" aria-hidden="true"><i style="width:62.5%"></i></span><span>250 ms</span></div><div class="infra-time-row"><span>Sparse</span><span class="infra-time-track" aria-hidden="true"><i data-infra-bar="sparse" style="width:25%"></i></span><span data-result="sparseTime">100 ms</span></div></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="denseMfu">40.0%</strong><span>Dense MFU</span></div><div><strong data-result="sparseMfu">25.0%</strong><span>Sparse MFU</span></div><div><strong data-result="speed">2.50×</strong><span>Dense time / sparse time</span></div></div>
+<p class="experiment-explanation" data-result="meaning">This sparse step is faster even though its MFU is lower. Compare time at matched usefulness and quality.</p>
+<p class="experiment-explanation" data-result="accounting">Using the unexecuted dense work would report 100.0% instead of the sparse model’s 25.0%. That is dense-equivalent accounting, not MFU.</p>
+<p class="experiment-footnote">Hypothetical arithmetic, not DeepSeek measurements. Both cases assume equally useful batches and adequate quality. Model FLOPs include required floating-point indexer/compressor work under a common precision convention. Elapsed time includes exposed overhead; it is an input, not a kernel prediction. The control limits keep modeled MFU at or below 100%.</p>
+</section>
+
+<p>In this example, the lower MFU accompanies a shorter batch time. With model, precision, and batch fixed, MFU can track exposed overhead. Across architectures, it must be interpreted alongside the change in required work.</p>
+<p>For mixed BF16/FP8/FP4 execution, report per-precision work or a declared equivalent-FLOP convention with a compatible peak. Attention sparsity does not license the use of a GPU's <strong>2:4 structured-sparsity peak</strong>. The V4.1 report's BF16-equivalent decode plot weights BF16, FP8 and FP4 work by 1, 0.5 and 0.25; those weights are a compute convention, not measured latency ratios. <sup class="citation" id="cite-deepseek-v41-report-3"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>The cited sources do not establish universal training-MFU ranges of “3–10% unoptimized CSA,” “20% after optimization,” or “35–55% dense attention.” Such percentages need a specified model, sequence length, batch, selected k, hardware, precision, topology, kernels, forward/backward scope, and peak convention.</p>
+<h2 id="ced">CED removes most decoder work from prompt processing</h2>
+<p>In a conventional decoder-only model, prompt tokens traverse every layer because every layer needs to build its own KV. CED changes the dependency graph. The decoder's <strong>global KV is projected from the final causal-encoder hidden states</strong>; it does not require running every prompt position through every decoder layer.</p>
+<p>Local SWA remains layer-specific, so the decoder still needs local state. With bounded replay, it processes a short prompt suffix to prepare that state. Ignoring unequal layer costs, projections and scheduling overhead, the report's large-prompt compute argument is:</p>
+<div class="math-block">NL\quad\longrightarrow\quad
+N\frac{L}{2}+\min(N,W)\frac{L}{2},
+\qquad L=40,\ W=128.</div>
+
+<p>For N much larger than W, this approaches half the layer-token work. For short inputs, boundary work matters more. The result is a prefill mechanism, not a blanket 2× speedup for decoding, training, or every request. The approximation in local-state reconstruction is addressed below. <sup class="citation" id="cite-deepseek-v41-report-4"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>The CED boundary adds runtime costs omitted by the layer-work estimate. DeepInfer compacts retained hidden states, residual state and sparse routing rows there, then clears derived candidate-scheduling metadata. Under CP, the compacted contribution can require an all-gather and a second selection. Masked rows still cost compute if the GEMMs continue to process them. <sup class="citation" id="cite-deepinfer-yoco-1"><a href="#ref-deepinfer-yoco" aria-label="Reference 5: DeepInfer — CED consumer compaction and context-parallel boundary">[5]</a></sup></p>
+<p>This also changes capacity planning: use the measured input/output mix and cache-hit distribution to size prefill and decode pools. Do not insert “8B active” into a generic training formula; training the backbone still involves encoder and decoder work and their gradients.</p>
+<h2 id="csa2">CSA2 reduces how often the model stores and searches history</h2>
+<p>CSA2 decouples <strong>KV sharing</strong> from <strong>selection sharing</strong>:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Global main KV and indexer K</th>
+<th>Top-k selection</th>
+<th>Still local to each layer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Full</td>
+<td>Generates a new shared store</td>
+<td>Computes fresh scores and indices</td>
+<td>Main Q and SWA KV</td>
+</tr>
+<tr>
+<td>Reindex</td>
+<td>Reuses the preceding store</td>
+<td>Uses its own indexer Q to select again</td>
+<td>Main Q and SWA KV</td>
+</tr>
+<tr>
+<td>Reuse</td>
+<td>Reuses the store</td>
+<td>Reuses the latest indices for that store</td>
+<td>Main Q and SWA KV</td>
+</tr>
+</tbody>
+</table></div>
+<p>The first two layers use SWA alone. The other 18 encoder layers form three groups: one Full plus five Reuse layers, with compression ratio 2. The 20 decoder layers use ratio 1: one Full layer, four Reindex layers, and 15 Reuse layers. In total, the backbone has <strong>four global-KV producers, eight index-producing layers, and 30 CSA2 Reuse layers</strong>. The zero-based source lists are KV: 2, 8, 14, 20; indexing: 2, 8, 14, 20, 24, 28, 32, 36. <sup class="citation" id="cite-deepseek-v41-config-2"><a href="#ref-deepseek-v41-config" aria-label="Reference 3: DeepSeek-V4.1-Flash — released model configuration">[3]</a></sup></p>
+<p>CSA2 also simplifies the old compressor. It removes CSA's overlapping 2m-token compression neighborhoods and compression absolute positional embeddings. Indexer K is projected from main KV instead of using a separate hidden-state compression path.</p>
+<p>In the decoder, the first Full layer both selects its own top-512 and constructs a larger candidate pool: up to <strong>2,048 blocks × 8 positions = 16,384 positions</strong>. Each block is scored by its maximum position score. Subsequent Reindex layers select their own top-512 inside this pool; Reuse layers do no new scoring. This restriction is introduced with corresponding post-training adaptation. <sup class="citation" id="cite-deepseek-v41-report-5"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>The remaining selection work can be estimated by counting index positions scored for one new token at decode context N. Ignoring block tails and masking details, the disclosed layout gives approximately:</p>
+<div class="math-block">3\frac{N}{2}+N+4\min(N,16384).</div>
+
+<p>Indexing cost is not constant: the three encoder Full layers and the first decoder Full layer still scan their visible history. Only the later decoder indexers have a bounded search domain. Likewise, “top-512 attention” does not mean the entire layer reads only 512 historical entries.</p>
+<p>The implementation distinguishes reusable scheduling metadata from fresh query-dependent scores and converts selected candidate-local positions back into cache addresses. <strong>Layout metadata can be prepared in advance; arbitrary future top-k results generally cannot.</strong> CSA2 reuses selections because the model explicitly permits it. <sup class="citation" id="cite-deepinfer-indexer-1"><a href="#ref-deepinfer-indexer" aria-label="Reference 6: DeepInfer — hierarchical sparse indexer execution">[6]</a></sup></p>
+<h2 id="cache">Calculating 890 bytes per token</h2>
+<p>The 890-byte figure is worth unpacking because the scale bytes and cross-layer sharing both matter. Combining the configuration with the cache-format definitions gives:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Stored item</th>
+<th>Payload and scales</th>
+<th>Bytes per stored entry</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Main KV</td>
+<td>512 E2M1 values; one E4M3 scale per 16 values</td>
+<td>256 + 32 = <strong>288</strong></td>
+</tr>
+<tr>
+<td>Indexer K</td>
+<td>128 E2M1 values; one UE8M0 scale per 32 values</td>
+<td>64 + 4 = <strong>68</strong></td>
+</tr>
+<tr>
+<td>Local SWA KV</td>
+<td>512 FP8 values; one scale per 32 values</td>
+<td>512 + 16 = <strong>528</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>The three encoder stores each add half an entry per original token; the decoder store adds one. Hence:</p>
+<div class="math-block">b_{\mathrm{global}}
+=\left(\frac{3}{2}+1\right)(288+68)
+=890\ \mathrm{bytes/token}.</div>
+
+<p>At 1,048,576 tokens, this is <strong>890 MiB, about 0.87 GiB</strong>, of raw global-cache payload for one logical sequence across the backbone. It excludes SWA, page padding, metadata, temporary buffers, weights, draft state and parallelism-related replication. The scale bytes are essential to this calculation. <sup class="citation" id="cite-deepinfer-cache-formats-1"><a href="#ref-deepinfer-cache-formats" aria-label="Reference 7: DeepInfer — physical FP4/FP8 cache formats">[7]</a></sup> <sup class="citation" id="cite-flashmla-v41-1"><a href="#ref-flashmla-v41" aria-label="Reference 8: FlashMLA — V4.1 interfaces, fusion and cache layouts">[8]</a></sup></p>
+<p>The two FP4 formats also serve different purposes. The indexer uses MXFP4 for low-precision arithmetic. Main KV uses E2M1 plus finer E4M3 scales, following the report's NVFP4-like layout without a second global scale; it is dequantized before attention. <strong>A four-bit cache is not evidence that the attention GEMMs execute in FP4.</strong> SWA stays FP8 because it is more quantization-sensitive. QAT for main KV is introduced during post-training. <sup class="citation" id="cite-deepseek-v41-report-6"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>“History read by this query” and “history retained for future queries” are separate quantities. Sparse selection mainly changes the first; compression, layer sharing and quantization change the second. This distinction is essential when moving from an attention speedup to an HBM capacity estimate.</p>
+<h2 id="kernels">Make the remaining sparse path efficient</h2>
+<p>Sparse attention introduces selection, irregular loads and dequantization. It also removes a large, easy-to-count matmul workload, making fixed overhead more visible. Neither fact means every sparse tensor-core operation must be a tiny matrix.</p>
+<p>The kernel optimizations can be grouped by the intermediate buffers or dependencies they remove:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Concrete optimization</th>
+<th>What it reduces</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Top-k</td>
+<td>DeepSelect scans contiguous blocks, filters by a rising threshold, and compacts candidates in shared memory</td>
+<td>Global rereads and selection work</td>
+</tr>
+<tr>
+<td>Sparse attention</td>
+<td>FlashMLA fuses surrounding RoPE, attention, conjugate output RoPE and FP8 cast operations</td>
+<td>Intermediate traffic and small launches</td>
+</tr>
+<tr>
+<td>Residual mixing</td>
+<td>Single-Pass mHC changes when mixing coefficients are consumed; Mega-mHC fuses residual update, mixing, prediction, pre-norm and conversion</td>
+<td>A dependency-driven extra pass over residual state</td>
+</tr>
+<tr>
+<td>Routing, casting and experts</td>
+<td>Dedicated TileKernels and DeepGEMM paths, grouped/masked GEMMs and fused MoE</td>
+<td>Packing/casting overhead, host dependence and intermediate buffers</td>
+</tr>
+</tbody>
+</table></div>
+<p>DeepSelect's algorithm reads the score input once in contiguous blocks while maintaining a much smaller candidate buffer. Its expected compaction-work analysis assumes random block order; the initial input scan remains linear. The implementation also uses bit masks and CTA clusters for appropriate small-batch cases. This regularizes <strong>selection execution</strong> without forcing the model to replace its final token-level selection with block attention. <sup class="citation" id="cite-deepselect-algorithm-1"><a href="#ref-deepselect-algorithm" aria-label="Reference 9: DeepSelect — threshold filtering, compaction and CUDA implementation">[9]</a></sup></p>
+<p>Index sorting is a tradeoff, not a universal optimization. DeepSelect recommends disabling sorted indices or unused value output when downstream code allows it; the inspected DeepInfer path does request sorted indices. Removing that request requires checking downstream layout, numerical order and reproducibility. The advertised TopK speedup is relative to specific torch.topk cases, not the whole model. <sup class="citation" id="cite-deepselect-current-1"><a href="#ref-deepselect-current" aria-label="Reference 10: DeepSelect — TopK interfaces and measurement scope">[10]</a></sup> <sup class="citation" id="cite-deepinfer-indexer-2"><a href="#ref-deepinfer-indexer" aria-label="Reference 6: DeepInfer — hierarchical sparse indexer execution">[6]</a></sup></p>
+<p>FlashMLA's current fused API includes an optional Q-normalization capability used by V4, <strong>not the corresponding V4.1 path</strong>. Weight-layout preparation is part of the CUDA integration. Pin the version: the inspected README explicitly says the September 2026 transition removed older-model and Hopper support from the current branch. <sup class="citation" id="cite-flashmla-v41-2"><a href="#ref-flashmla-v41" aria-label="Reference 8: FlashMLA — V4.1 interfaces, fusion and cache layouts">[8]</a></sup></p>
+<p>A historical example makes the hardware issue concrete. The V3.2/Hopper sparse-decoding note identifies dequantization on CUDA cores as a bottleneck, then shares dequantized KV between two query-head CTAs using distributed shared memory. The reported kernel rises from <strong>250 to 410 TFLOP/s</strong> on H800 at batch 128, 128 query heads, two query positions and top-k 2048. This is a sparse-kernel result under stated conditions, not V4.1 training MFU; it also demonstrates why a universal low utilization ceiling is unjustified. <sup class="citation" id="cite-flashmla-hopper-sparse-1"><a href="#ref-flashmla-hopper-sparse" aria-label="Reference 11: FlashMLA — Hopper FP8 sparse decoding deep dive">[11]</a></sup></p>
+<p>For mHC's four residual streams, the report's activation-traffic formula moves from (4n + 4)d to (2n + 2)d: <strong>20d to 10d</strong> at n = 4. This halves the stated residual-path traffic, not all layer traffic. It required shifting the mixing-coefficient dependency by one block, an architecture change rather than arbitrary compiler fusion. The report retains a multi-kernel implementation during pre-training and uses Mega-mHC for deployment. <sup class="citation" id="cite-deepseek-v41-report-7"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>After these changes, the report says a <strong>CSA2 Reuse-mode layer</strong> uses 15 kernels in prefill and 11 in decode. Full and Reindex layers do additional work. Public TileKernels and DeepGEMM interfaces expose the surrounding primitives, but their availability is not proof that every framework has integrated the same execution graph. <sup class="citation" id="cite-tilekernels-current-1"><a href="#ref-tilekernels-current" aria-label="Reference 12: TileKernels — routing, quantization, mHC and Engram primitives">[12]</a></sup> <sup class="citation" id="cite-deepgemm-current-1"><a href="#ref-deepgemm-current" aria-label="Reference 13: DeepGEMM — grouped GEMM, sparse indexers and Mega MoE">[13]</a></sup></p>
+<h2 id="moe">MegaMoE expert-wave scheduling and communication limits</h2>
+<p>A routed MoE forward logically contains:</p>
+<p><strong>router → dispatch → expert gate/up/down work → combine.</strong></p>
+<p>Dispatch and combine are two logical token exchanges per <strong>forward</strong> layer. Backward adds the corresponding reverse/transpose communication and other training collectives. Calling the entire training layer “two All-to-All operations” omits substantial work.</p>
+<p>Nor is an All-to-All API inherently a full-device barrier. NCCL normally enqueues work asynchronously on its supplied stream. Dependencies, late ranks, output readiness and certain grouped multi-stream calls can still impose synchronization. An independent stream supplies scheduling freedom; it does not supply missing data or free bandwidth. <sup class="citation" id="cite-nccl-stream-semantics-1"><a href="#ref-nccl-stream-semantics" aria-label="Reference 14: NCCL — CUDA Stream Semantics">[14]</a></sup></p>
+<p>V4 report §3.1 describes MegaMoE's more concrete schedule: partition experts into <strong>waves</strong>. When a wave's communication is ready, start its computation without waiting for every expert. Overlap current-wave compute with next-wave dispatch and completed-wave combine. The fused kernel spans the communication and expert-compute stages. This is especially relevant to small, uneven batches near an RL rollout tail. <sup class="citation" id="cite-deepseek-v4-2"><a href="#ref-deepseek-v4" aria-label="Reference 1: DeepSeek-V4 Technical Report">[1]</a></sup></p>
+<p>The V4 report attributes 1.50–1.73× gains over its non-fused MoE baselines, and up to 1.96× in latency-sensitive cases. Those are author-reported results for that EP/MoE scheme, <strong>not a V4.1 whole-model multiplier</strong>. V4.1 explicitly lists Mega-MoE in its inference kernel flow, and the current DeepGEMM interface supports FP8 inputs with FP8/FP4 expert weights. <sup class="citation" id="cite-deepseek-v41-report-8"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup> <sup class="citation" id="cite-deepgemm-current-2"><a href="#ref-deepgemm-current" aria-label="Reference 13: DeepGEMM — grouped GEMM, sparse indexers and Mega MoE">[13]</a></sup></p>
+<p>The compute-to-communication ratio gives an initial estimate of whether computation can fully hide communication. For a SwiGLU expert with hidden size h and intermediate size d, approximate forward work per token-expert pair is 6hd FLOPs. If dispatch uses one byte per element and combine two:</p>
+<div class="math-block">\frac{V_{\mathrm{comp}}}{V_{\mathrm{comm}}}
+\approx\frac{6hd}{h(1+2)}=2d.</div>
+
+<p>Under ideal overlap, hiding communication requires the available compute-to-network ratio C/B not to exceed that work-to-byte ratio. Substituting V4.1 Flash's d = 2304 gives <strong>4,608 FLOPs/byte</strong>. This is a rough balance check rather than a measured cluster threshold. It leaves out scales, metadata, expert imbalance, node aggregation, local experts, protocol overhead, latency and shared-resource contention.</p>
+<p>A faster low-precision GEMM or a smaller expert leaves <strong>less compute time in which to hide communication</strong>. Better kernels can make the network constraint more visible. Fusion therefore increases the importance of checking topology and load balance together with compute.</p>
+<p>The inspected DeepEP V2.x uses a NCCL Gin backend and explicitly requires SMs for EP dispatch/combine. Its old V1/NVSHMEM interfaces have been removed. Do not transfer an old “zero-SM” or API claim onto the current path. Separate communication kernels, fused MegaMoE and generic NCCL collectives are related implementations, not interchangeable labels. <sup class="citation" id="cite-deepep-current-1"><a href="#ref-deepep-current" aria-label="Reference 15: DeepEP — current EP dispatch/combine and resource use">[15]</a></sup></p>
+<h2 id="pipeline">PP now carries shared attention state as well as activations</h2>
+<p>Keep three granularities separate:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Granularity</th>
+<th>Scheduled unit</th>
+<th>Dependency it can hide</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Outer pipeline parallelism</td>
+<td>Layer stages and batch microbatches</td>
+<td>Stage-boundary transfers and useful work from other microbatches</td>
+</tr>
+<tr>
+<td>Virtual/interleaved PP</td>
+<td>Multiple model chunks per physical rank</td>
+<td>Some stage idle intervals, at additional scheduling/state cost</td>
+</tr>
+<tr>
+<td>Inner MoE pipeline</td>
+<td>Token chunks or expert waves inside a layer</td>
+<td>Dispatch/combine beneath ready expert work</td>
+</tr>
+</tbody>
+</table></div>
+<p>A model with MoE usually has attention and MoE within its Transformer blocks. Alternating a “dense attention stage” and a “MoE stage” is not inherent. Balance stages by <strong>measured forward/backward critical-path time, state lifetime and exposed communication</strong>, including where Full, Reindex, Reuse and Engram modules land.</p>
+<p>V4.1 creates a particular PP challenge: a shared KV/index producer and its consumers may occupy different stages. The report describes:</p>
+<ul>
+<li><strong>Shadow indexers:</strong> lightweight executable replicas on participating stages, with a single logical parameter owner for optimization/checkpointing and the necessary parameter synchronization and gradient aggregation.</li>
+<li><strong>Extended P2P payloads:</strong> intermediate representations and sparse routing information passed to downstream consumers, partitioned consistently with CP.</li>
+<li><strong>Per-microbatch state management:</strong> retain shared state across forward, activation recomputation and backward until the last consumer finishes.</li>
+</ul>
+<p>Cross-layer reuse also changes the lifetime of indexer outputs. Sharing saves arithmetic and duplicate KV, but some buffers now have to survive longer or cross a stage boundary. That can change peak training memory and PP balance. The four mHC residual streams also need to be counted before calling the stage-boundary activation small. <sup class="citation" id="cite-deepseek-v41-report-9"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>The topology lineage needs equally precise attribution. <strong>V3's node-limited routing allowed each token to reach up to four nodes.</strong> It did not constrain all selected experts to a single NVLink island. Its dispatch path exploited cross-node IB followed by intra-node NVLink forwarding; those reported hardware ratios are properties of that setup. DualPipe coordinates forward/backward computation and communication, with memory and placement tradeoffs beyond a basic 1F1B switch. None of this reveals an otherwise undisclosed V4.1 production PP degree or routing-node limit. <sup class="citation" id="cite-deepseek-v3-1"><a href="#ref-deepseek-v3" aria-label="Reference 16: DeepSeek-V3 Technical Report">[16]</a></sup> <sup class="citation" id="cite-dualpipe-current-1"><a href="#ref-dualpipe-current" aria-label="Reference 17: DualPipe — bidirectional pipeline schedules and memory tradeoffs">[17]</a></sup></p>
+<p>For a Megatron-based integration, the pinned Bridge guide documents <code>overlap_moe_expert_parallel_comm</code>, but also virtual-pipeline prerequisites when PP &gt; 1, the <code>flex</code> dispatcher requirement for DeepEP/HybridEP, and incompatibilities with shared-expert overlap and some recomputation modes. Small EP can be flat or slower. The named switch is a starting point for a matched-stack profile, not proof of successful overlap. <sup class="citation" id="cite-bridge-ep-overlap-1"><a href="#ref-bridge-ep-overlap" aria-label="Reference 18: Megatron Bridge — communication overlap and feature interactions">[18]</a></sup></p>
+<h2 id="training">Training infrastructure has more than attention and A2A to optimize</h2>
+<p>Attention and A2A explain only part of the training cost. Three other mechanisms in the report affect training capacity and scheduling.</p>
+<p><strong>Separate vision execution from the LLM pipeline.</strong> The report places the vision encoder outside the LLM parameter tree and organizes end-to-end training into vision forward, LLM forward/backward, and vision backward. During contrastive vision pre-training, the text and vision all-gathers can be placed under independent forward/backward work. For image-dense long sequences, balanced sharding across CP ranks avoids repeatedly loading each image or overwhelming one host.</p>
+<p><strong>Keep lookup work predictable.</strong> Engram lookup addresses depend on input tokens, so they can be prefetched before a stage processes its microbatches. This is an actual precomputable dependency, unlike future query-dependent CSA2 scores. Tables are row-sharded; optimizer states are further sharded across replicas. Gradients are buffered and returned to their owners after backbone backward. FP8 values and scales flow into the following GEMM.</p>
+<p><strong>Budget optimizer state by parameter family.</strong> The report uses Muon for suitable matrices, head-wise updates for Query/Key weights, and a momentum-plus-Sinkhorn update for Engram/embedding/head matrices. The latter avoids Adam's second moment buffer and maintains row/column scaling vectors to limit repeated full-table writes. Normalization and other non-matrix parameters retain AdamW. A single “bytes per parameter” assumption misses this heterogeneous state budget. <sup class="citation" id="cite-deepseek-v41-report-10"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>Engram placement also differs by workload. The deployment account describes deterministic host-memory prefetch over RDMA; the RL rollout account keeps tables in GPU memory to reduce host-memory pressure and fragmentation. Counting 196B entries as free because lookup is sparse, or assuming one placement everywhere, produces the wrong capacity estimate.</p>
+<h2 id="training-experiments">VLM training experiments: mixed-grid batching and CUDA Graphs</h2>
+<p>The following measurements come from our own DeepSeek-V4.1-Flash VLM training experiments, rather than the official results cited above. The tests have different scopes: a reduced-expert throughput run on 16 GPUs; mixed-grid eager validation on 64 GPUs; single-GPU, MBS1 attention forward/backward comparisons; and DCP recovery checks on a small model across 64 GPUs. Together they do not constitute a full-scale training result for the original model.</p>
+<p>The visual path first batches images with different grids. Patches from the same microbatch are flattened into one ViT call while preserving <strong>per-image 2D RoPE coordinates and FA4 varlen sequence boundaries</strong>. Outputs then pass through the aligner according to their original grids and return to the embedding sequence through precomputed indices. Batching execution must preserve the attention boundaries between images; a flattened patch offset cannot replace its original two-dimensional coordinate.</p>
+<p>The packed SwiGLU patch-row count becomes a runtime argument to avoid repeated Triton compilation when token counts change. This and CUDA Graph bucketing address different constraints: the former reduces kernel specialization, while the latter fixes replay capacity and buffer addresses. A runtime row count does not guarantee that every shape, dtype, stride, or autotune configuration shares a compiled kernel. Triton's <a href="https://triton-lang.org/main/python-api/generated/triton.jit.html">JIT interface</a> distinguishes runtime arguments, specialization, and explicit constexpr values.</p>
+<p>ViT Graph buckets use <code>PATCHES:SEQUENCES</code> to fix both total patch capacity and the number of FA4 sequence slots, selecting the smallest eligible bucket for the input. Tail padding forms independent dummy sequences and is removed after replay; the aligner and embedding scatter remain outside the graph. Patch capacity alone is insufficient when many images exhaust sequence slots. Dummy boundaries, positions, and gradients must be isolated from real images, not merely cropped at the output. Capacity bucketing also does not establish that every grid has identical capture requirements: the actual shapes and varlen parameters still need checking.</p>
+<p>The visual measurements for the RoboPoint packed layout are below. “Before/after” retains the original comparison; the individual contributions of mixed-grid batching, the SwiGLU change, and Graph execution have not yet been separated:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Layout</th>
+<th>Forward ms</th>
+<th>Backward ms</th>
+<th>Visual wall ms</th>
+<th>Peak allocated GiB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>8K / GBS256</td>
+<td>1,136.4 → 504.6</td>
+<td>2,283.2 → 1,670.7</td>
+<td><strong>3,377.0 → 2,175.1</strong></td>
+<td><strong>23.49 → 10.76</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>Visual wall time falls by <strong>35.6%</strong>, or about <strong>1.55×</strong> speedup; peak allocated memory falls by about <strong>54.2%</strong>. This is not a 35.6% reduction in the complete training step, and the table does not attribute all savings to Graph execution. Forward, backward, and wall measurements are not directly additive: the original F+B values sum to 3,419.6 ms, versus 3,377.0 ms wall time. The raw measurements are needed to distinguish statistical aggregation from timing-window differences; the discrepancy alone does not establish overlap.</p>
+<p>Bucket selection also depends on the actual patch/grid distribution. Oversized buckets spend more work on padding; too many buckets increase captures and resident Graph pools. A complete comparison includes input copies, the external aligner/scatter, handling of bucket misses, and capture cost amortized over subsequent replays. The <a href="https://docs.pytorch.org/docs/2.15/notes/cuda.html#cuda-graphs">PyTorch CUDA Graph documentation</a> describes fixed addresses, warmup, and memory pools; the bucket scheme and graph boundaries here are choices in this training implementation.</p>
+<h2 id="packed-csa-training">Packed CSA: document count and launch gaps</h2>
+<p>The single-layer CSA experiment fixes the packed document layout and the addresses of input and upstream-gradient buffers, copying fresh input before replay. Ordinary and compressed RoPE frequencies are prepared on the GPU using the training path's <strong>FP32 convention</strong>, removing CPU-to-GPU copies during Full/Reindex capture. Execution layout and addresses are fixed; scores and Top-K selections for each new input still follow the model's rules. Graph capture does not precompute selections for future queries.</p>
+<p>The following comparison uses many short documents. Each entry is the <strong>median F+B CUDA event time over 11 steady-state samples</strong>, in ms. Input copies and capture are outside the timing window.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Layer type</th>
+<th>8K: eager → Graph</th>
+<th>Time reduction</th>
+<th>16K: eager → Graph</th>
+<th>Time reduction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L2 Full: produces global KV and indices</td>
+<td><strong>55.31 → 17.64</strong></td>
+<td><strong>68.1%</strong></td>
+<td><strong>97.05 → 37.39</strong></td>
+<td><strong>61.5%</strong></td>
+</tr>
+<tr>
+<td>L24 Reindex: reuses global KV and recomputes indices</td>
+<td><strong>46.39 → 16.55</strong></td>
+<td><strong>64.3%</strong></td>
+<td><strong>84.18 → 34.55</strong></td>
+<td><strong>59.0%</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>These four cases give about <strong>2.44–3.14×</strong> single-layer speedups. With a three-document layout, the measured layer-time reductions are only about <strong>1%–7%</strong>. “8K” or “16K” alone therefore does not describe the Graph benefit; document count and the length distribution also matter. Many short documents can create more per-document scheduling and small kernel launches. A graph can reduce the exposed portion of that overhead, but it does not remove attention, teacher, or indexer computation still required by the training objective.</p>
+<p>The full-model trace provides another measurement. At <strong>PP8, 8K, step 16</strong>, medians over <strong>32 <code>attn_f</code> samples</strong> are:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Layer type</th>
+<th>Main GPU-stream envelope ms</th>
+<th>Pre-launch gap ms</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L0 Nothing</td>
+<td>17.90</td>
+<td>5.63</td>
+</tr>
+<tr>
+<td>L38 Reuse</td>
+<td>19.49</td>
+<td>5.78</td>
+</tr>
+<tr>
+<td>L2 Full</td>
+<td>66.93</td>
+<td>37.74</td>
+</tr>
+<tr>
+<td>L24 Reindex</td>
+<td>56.99</td>
+<td>31.22</td>
+</tr>
+</tbody>
+</table></div>
+<p>Nothing names the global-CSA branch type; the layer still performs SWA and other work. Full/Reindex show substantially larger pre-launch gaps in this trace. The next investigation is per-document Python/C++ scheduling, metadata preparation, and dependency waits; a gap on the main stream does not mean every SM is idle. The previous table measures single-layer <strong>F+B</strong>, while this table measures <strong>attention forward</strong> within a full-model run, with different sampling. Subtracting values across the tables would not measure the CPU overhead removed by Graph execution.</p>
+<p>The L2/L3 breakdown within the same 16K microbatch is more specific. Both sparse cores take about <strong>1.9 ms</strong>; L2 additionally spends <strong>8.44, 4.93, and 2.53 ms</strong> on the teacher, indexer score, and Top-K/sort, respectively. In this configuration, these training components and their launch behavior deserve investigation before further tuning of the sparse core. Reusing, fusing, or reducing teacher work depends on the supervision objective and implementation; its cost alone is not a reason to skip it.</p>
+<p>CUDA Graphs and operator fusion address different costs. Graph replay mainly reduces repeated scheduling and submission overhead; fusion can also reduce intermediate tensor traffic and kernel count. They can be combined, but separate ablations are needed to avoid counting the same saving twice.</p>
+<p>A single-layer graph also adds about <strong>0.52–2.45 GiB of reserved memory</strong>. This differs in both metric and test scope from the visual table's allocated memory, so the two cannot be subtracted. Full-model integration needs the peak with layers, buckets, and in-flight microbatches resident together. Whether Graph pools can share storage depends on replay order and lifetime.</p>
+<h2 id="training-cp">Long-document CP: halos, compressed pools, and gradient ownership</h2>
+<p>This path remains in progress. The recorded design exchanges only a left-neighbor halo for main KV and all-gathers the compressed pool and indexer K. Backward reduce-scatters compressed-pool gradients to their owners in FP32. No correctness or speedup result is available yet for this path.</p>
+<p>A local window and global compressed state need different communication. A left-neighbor halo is sufficient only if one neighboring shard covers the required window. Shorter shards or document boundaries within the window require checking neighbors, positions, and masks again. A global compressed pool can be smaller than raw KV while still incurring replication and all-gather traffic; this is not an entirely local communication scheme.</p>
+<p>Backward ownership needs a corresponding check. Gradient contributions from ranks that consumed all-gathered state must return to the owner with the correct reduction, without an extra or missing division by CP size. Halo input gradients must also return to their source. A shared pool produced by a Full layer may have multiple Reindex/Reuse consumers. State cannot be released before the relevant contributions have accumulated; checking a single layer's communication is insufficient.</p>
+<p>FP32 reduction can reduce low-precision accumulation error, but affects network traffic and buffer size and does not guarantee the same summation order as a single GPU. The next correctness comparison should fix inputs and upstream gradients, check outputs, input gradients, and parameter gradients against a no-CP reference, and vary document boundaries, local windows, and compression groups across shards. Performance measurements also need exposed all-gather/reduce-scatter time and peak memory.</p>
+<h2 id="training-recovery">DCP recovery: next-step equivalence at the same topology</h2>
+<p>Same-topology DCP recovery passed <strong>64-GPU small-model validation</strong> at <strong>PP8/EP8/ENP8</strong>, covering three optimizer paths:</p>
+<ul>
+<li>AdamW;</li>
+<li>hybrid Muon + <code>column_a2a</code>;</li>
+<li>hybrid Muon + <code>peer_read</code>.</li>
+</ul>
+<p>For each configuration, 64 ranks save state and new processes load it before the next update. The recorded next-step result is bitwise identical. This refers to each configuration's own recovery comparison, not equality between AdamW and Muon or between the two Muon communication paths.</p>
+<p>The test goes beyond checking whether a checkpoint can be opened: it checks whether restored state supports the next update. Its result is still limited to this same-topology, one-step comparison. DCP provides distributed state-dict and resharding mechanisms, as described in the <a href="https://docs.pytorch.org/tutorials/recipes/distributed_checkpoint_recipe.html">PyTorch DCP documentation</a>. Custom Muon state, parallel groups, and parameter mappings need separate validation when topology changes. One matching update does not replace multi-step, RNG, data-cursor, or interrupted-save recovery tests.</p>
+<p>Graph input, output, and gradient buffers must also be rebuilt or rebound after recovery; CUDA addresses from the previous process cannot be reused as checkpoint state. Testing complete training continuation requires these runtime states and the next real packed batch, rather than weight loading alone.</p>
+<p>The 16-GPU reduced-expert run has a separate throughput reading of <strong>406 TFLOP/s</strong>. The current record does not specify the GPU model, precision, or whether the value is per GPU or aggregate, so no MFU is derived here. Reducing expert count also changes routing load, GEMM shapes, and the communication fraction; this throughput cannot be directly extrapolated to the original model size.</p>
+<p>Single-layer savings ultimately need evaluation on the full-model critical path. If the optimized component originally occupies fraction f of the step, its local speedup is s, and new exposed overhead is fraction δ of the original step, with other work unchanged, a simplified estimate is:</p>
+<div class="math-block">S_{\mathrm{step}}\approx\frac{1}{(1-f)+f/s+\delta}.</div>
+
+<p>Here δ should include copies, padding, work outside the graph, and amortized capture cost omitted from the single-layer table. With PP, check whether the slowest stage changed: accelerating another stage may barely affect the steady-state step. Validation should proceed from a same-input numerical comparison to layer-level profiling, then full-model step time and useful tokens/s at the same model configuration, batch, packing, and topology. The visual wall-time speedup of 1.55× and one CSA layer's 3.14× cannot be multiplied into a full-model speedup.</p>
+<h2 id="replay">Bounded replay buys persistent-cache savings with approximation</h2>
+<p>The two reported cache ratios have distinct meanings:</p>
+<ul>
+<li><strong>Approximately 1/4 global-KV footprint versus V4-Flash:</strong> cross-layer storage sharing and precision/layout changes.</li>
+<li><strong>Approximately 1/8 persistent-cache footprint under the compared workloads:</strong> the global-cache saving plus removal of SWA from long-lived persistent storage, where SWA previously represented nearly half the capacity.</li>
+</ul>
+<p>V4.1 retains long-lived global KV separately from short-lived encoder SWA state. The disclosed system uses a distributed pool provisioned from 10% of each host's DRAM for the latter, with a minutes-scale lifetime, while global KV has a much longer retention policy. Decoder SWA is prepared for decoding and is not prefix-cached. Removing SWA from persistent SSD storage does not remove its runtime memory. <sup class="citation" id="cite-deepseek-v41-report-11"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>If encoder SWA is missing on a global-prefix hit, replay the last W tokens of the cached prefix together with the uncached suffix. Replayed tokens rebuild local SWA while reusing, without overwriting, cached global KV. For the decoder, run its layers over the final W prompt tokens. These avoid the much longer receptive-field replay needed for exact local-state reconstruction.</p>
+<p><strong>Bounded replay is approximate</strong>, with errors potentially depending on the cache boundary. SWA dependencies accumulate across layers; replaying only W = 128 truncates them. The report explicitly says the reconstructed states differ mathematically from a full forward pass and can depend on where the cache hit ends. It reports negligible observed quality degradation and post-training adaptation, while leaving some boundary cases untested. The reported quality–cost tradeoff therefore needs additional evaluation at those boundaries. <sup class="citation" id="cite-deepseek-v41-report-12"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>The current DeepInfer example retains <strong>140</strong> tokens for its compact decoder path, covering the SWA window plus backtracking allowance. The difference from the report's 128-token mathematical window is an implementation constraint, not evidence that the model's SWA window changed. The open release also explicitly leaves the full cache service and disaggregated serving orchestration to integration work. <sup class="citation" id="cite-deepinfer-runtime-1"><a href="#ref-deepinfer-runtime" aria-label="Reference 19: DeepInfer — V4.1 offline runtime and serving boundaries">[19]</a></sup></p>
+<h2 id="serving">EPD disaggregation and DSpark speculative decoding</h2>
+<p>The report's <strong>Encoder–Prefill–Decode disaggregation</strong> separates <em>vision encoding</em>, language-model prefill and decoding. Here “Encoder” is the vision service; it should not be confused with CED's 20-layer causal encoder inside the language backbone.</p>
+<p>Separate pools let input-heavy and output-heavy traffic scale differently. A smaller global cache reduces storage pressure and cache-transfer payloads, while CED reduces uncached prompt work. Whether this increases SLO goodput depends on cache misses, network placement, weights, concurrency and queuing—not just attention FLOPs.</p>
+<p>DSpark tackles a different repeated cost: target decode iterations. Its three-block drafter proposes five positions per pass, with a lightweight Markov head for dependencies. A confidence head estimates acceptance, and a scheduler combines prefix-survival estimates with profiled engine throughput curves to choose verification lengths under the current load. It is trained after backbone pre-training and kept aligned during post-training. <sup class="citation" id="cite-deepseek-v41-report-13"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>This connects to the <a href="dflash.html">DFlash analysis</a>: the useful unit is <strong>time per committed token</strong>. Longer drafts can improve acceptance yield while hurting concurrent throughput. For V4.1, confidence scheduling belongs in the same profile as sparse attention, bounded replay, changing batch shapes and the target model's MoE traffic.</p>
+<h2 id="rl">Async RL improves fleet use while changing the consistency problem</h2>
+<p>The V4.1 report describes <strong>colocated, time-shared rollout and training</strong>. Asynchronous sample generation does not mean separate rollout and learner GPU fleets execute simultaneously. Sample-level dispatch maintains in-flight concurrency; once sufficient data accumulates, training preempts generation at token boundaries.</p>
+<p>It also preserves token-level rollout state across checkpoint changes, reuses stored KV on resumption, and concatenates routing from the actual rollout segments during training. Dataset-level concurrency control, early-short-sample handling, off-policy limits and stale-token loss masks address related distribution changes. <sup class="citation" id="cite-deepseek-v41-report-14"><a href="#ref-deepseek-v41-report" aria-label="Reference 2: DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression">[2]</a></sup></p>
+<p>Retained KV needs a record of the weights that produced it. A fresh forward under new weights can produce different state, and routing replay addresses only part of that mismatch. Evaluating this continuation scheme requires behavior probabilities, state provenance, accepted-sample statistics, and learning quality alongside the prefill saving.</p>
+<p>A separate vLLM report describes kernel-order and precision alignment for V4.1 Flash, including sparse attention, SWA and cache behavior, with bitwise-zero log-probability differences in its stated fixed-stack experiment. That establishes a specific consistency result. It does not prove that arbitrary checkpoint switching, replay boundaries or async lag preserve the same policy distribution. <sup class="citation" id="cite-vllm-async-2026-1"><a href="#ref-vllm-async-2026" aria-label="Reference 20: Zero Mismatch, Simple Async RL: REINFORCE Zero, DeepSeek-V4.1 and Kimi K3.1">[20]</a></sup></p>
+<p>The <a href="slime-verl.html">slime/verl comparison</a> and <a href="gpu-budget.html">GPU fleet plan</a> discuss the corresponding resource allocation: measure <strong>model quality and checkpointed training progress at a fixed GPU-hour budget</strong>, including the costs of rollout, weight publication, state retention, and recovery.</p>
+<h2 id="measurement">Measurement plan</h2>
+<p>A reproduction needs pinned checkpoint and revision, framework and kernel commits, GPU/driver/compiler versions, precision formats, cache layout, CP/TP/EP/PP groups, physical topology, routing policy, speculative settings, and replay mode. Measurements can then be separated by the resource each change is intended to save:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Experiment</th>
+<th>Hold fixed</th>
+<th>Measure</th>
+<th>Failure exposed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Training step</td>
+<td>Valid tokens, packing, quality objective and model</td>
+<td>Model-work convention, step time, optimizer/recompute cost, per-stage idle time</td>
+<td>Inflated MFU, bad stage placement, long-lived shared-state buffers</td>
+</tr>
+<tr>
+<td>Uncached prefill</td>
+<td>Prompt/image lengths and batch distribution</td>
+<td>TTFT distribution, encoder/decoder work, boundary compaction and CP transfers</td>
+<td>Theoretical skipped work still executes; gather or host work dominates</td>
+</tr>
+<tr>
+<td>Sparse path</td>
+<td>Valid selected entries and quantized inputs</td>
+<td>Indexer/TopK/gather/dequant/attention time, bytes/s, tensor-core issue rate</td>
+<td>Selection or conversion dominates despite fast attention GEMMs</td>
+</tr>
+<tr>
+<td>MoE</td>
+<td>Routing trace and expert-token distribution</td>
+<td>Dispatch, GEMM and combine timeline, exposed communication, skew, SM/network/HBM contention</td>
+<td>Added overlap competes for resources or amplifies tails</td>
+</tr>
+<tr>
+<td>Decode</td>
+<td>SLO, output distribution and concurrency</td>
+<td>p50/p95/p99 TPOT, committed tokens/GPU/s, rejection and verification costs</td>
+<td>Peak throughput worsens user latency</td>
+</tr>
+<tr>
+<td>Prefix reuse</td>
+<td>Same tasks at varied hit/eviction boundaries</td>
+<td>Cache bytes and traffic, replay work, log-probability deltas and task quality</td>
+<td>Approximate reconstruction causes boundary-dependent failures</td>
+</tr>
+<tr>
+<td>Async RL</td>
+<td>Same fleet and held-out evaluation</td>
+<td>Accepted groups, lag/state provenance, GPU-hours, learning quality and recovery</td>
+<td>Faster generation produces less useful training data</td>
+</tr>
+<tr>
+<td>VLM mixed-grid / Graph</td>
+<td>Original grids, patch/image counts, batch and loss</td>
+<td>Numerical comparison, bucket hits, work inside/outside the graph, allocated/reserved peaks</td>
+<td>Cross-image attention, padding cost, incorrect scatter, too many buckets</td>
+</tr>
+<tr>
+<td>Packed CSA training</td>
+<td>Document layout, layer type, inputs and upstream gradients</td>
+<td>Eager/Graph F+B, launch gaps, teacher/indexer, copy and amortized capture</td>
+<td>Document count obscures cost; faster layers fail to shorten the full step</td>
+</tr>
+<tr>
+<td>CP / DCP</td>
+<td>Parallel layout, parameter mapping, inputs and optimizer configuration</td>
+<td>CP outputs/gradients; resumed updates, data cursor, Graph reconstruction</td>
+<td>Incorrect reductions or owners; only part of training state is restored</td>
+</tr>
+</tbody>
+</table></div>
+<p>For a same-model optimization, progressively enable changes and measure <strong>exposed critical-path time</strong>, not the sum of overlapping trace durations. For CED, CSA2 sharing, quantization or bounded replay, also test quality: these alter architecture or numerical/state semantics and require compatible training/checkpoints.</p>
+<p>CSA2 shares stores and selections; CED skips much of the decoder’s prompt work; bounded replay reduces retained state; MegaMoE overlaps ready expert computation with continuing traffic. These savings address different constraints and carry different correctness conditions. Their combined value is the service capacity or learning progress a fixed fleet delivers at the required quality.</p>
+<p><em>Source note.</em> The technical report was accessed through its public Hugging Face mirror after direct access failed, and checked against the released configuration and selected official source files. Those snapshots were checked on 1 December 2026 (UTC+8). Performance results from public reports belong to the cited authors. The added training sections use experiment records and trace screenshots supplied by our team, compiled on 4 December 2026. Their arithmetic and implementation mechanisms were checked for this article; these GPU experiments were not rerun.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-deepseek-v4"><a class="ref-title" href="https://arxiv.org/html/2606.19348v1">DeepSeek-V4 Technical Report</a> · 2026 <a class="ref-back" href="#cite-deepseek-v4-1" aria-label="Back to citation 1.1">↩1</a> <a class="ref-back" href="#cite-deepseek-v4-2" aria-label="Back to citation 1.2">↩2</a></li><li id="ref-deepseek-v41-report"><a class="ref-title" href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/DeepSeek_V41_Tech_Report.pdf">DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression</a> · 2026 (report snapshot) <a class="ref-back" href="#cite-deepseek-v41-report-1" aria-label="Back to citation 2.1">↩1</a> <a class="ref-back" href="#cite-deepseek-v41-report-2" aria-label="Back to citation 2.2">↩2</a> <a class="ref-back" href="#cite-deepseek-v41-report-3" aria-label="Back to citation 2.3">↩3</a> <a class="ref-back" href="#cite-deepseek-v41-report-4" aria-label="Back to citation 2.4">↩4</a> <a class="ref-back" href="#cite-deepseek-v41-report-5" aria-label="Back to citation 2.5">↩5</a> <a class="ref-back" href="#cite-deepseek-v41-report-6" aria-label="Back to citation 2.6">↩6</a> <a class="ref-back" href="#cite-deepseek-v41-report-7" aria-label="Back to citation 2.7">↩7</a> <a class="ref-back" href="#cite-deepseek-v41-report-8" aria-label="Back to citation 2.8">↩8</a> <a class="ref-back" href="#cite-deepseek-v41-report-9" aria-label="Back to citation 2.9">↩9</a> <a class="ref-back" href="#cite-deepseek-v41-report-10" aria-label="Back to citation 2.10">↩10</a> <a class="ref-back" href="#cite-deepseek-v41-report-11" aria-label="Back to citation 2.11">↩11</a> <a class="ref-back" href="#cite-deepseek-v41-report-12" aria-label="Back to citation 2.12">↩12</a> <a class="ref-back" href="#cite-deepseek-v41-report-13" aria-label="Back to citation 2.13">↩13</a> <a class="ref-back" href="#cite-deepseek-v41-report-14" aria-label="Back to citation 2.14">↩14</a></li><li id="ref-deepseek-v41-config"><a class="ref-title" href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/config.json">DeepSeek-V4.1-Flash — released model configuration</a> · 2026 (snapshot) <a class="ref-back" href="#cite-deepseek-v41-config-1" aria-label="Back to citation 3.1">↩1</a> <a class="ref-back" href="#cite-deepseek-v41-config-2" aria-label="Back to citation 3.2">↩2</a></li><li id="ref-palm-mfu"><a class="ref-title" href="https://arxiv.org/html/2204.02311v5">PaLM: Scaling Language Modeling with Pathways — MFU and HFU</a> · 2022 <a class="ref-back" href="#cite-palm-mfu-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-deepinfer-yoco"><a class="ref-title" href="https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/deepinfer/model_executor/models/v4_modules/yoco.py">DeepInfer — CED consumer compaction and context-parallel boundary</a> · 2026 (snapshot) <a class="ref-back" href="#cite-deepinfer-yoco-1" aria-label="Back to citation 5.1">↩</a></li><li id="ref-deepinfer-indexer"><a class="ref-title" href="https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/deepinfer/model_executor/models/v4_modules/index_attn.py">DeepInfer — hierarchical sparse indexer execution</a> · 2026 (snapshot) <a class="ref-back" href="#cite-deepinfer-indexer-1" aria-label="Back to citation 6.1">↩1</a> <a class="ref-back" href="#cite-deepinfer-indexer-2" aria-label="Back to citation 6.2">↩2</a></li><li id="ref-deepinfer-cache-formats"><a class="ref-title" href="https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/deepinfer/model_executor/layers/tilelang_ops/cache_common.py">DeepInfer — physical FP4/FP8 cache formats</a> · 2026 (snapshot) <a class="ref-back" href="#cite-deepinfer-cache-formats-1" aria-label="Back to citation 7.1">↩</a></li><li id="ref-flashmla-v41"><a class="ref-title" href="https://github.com/deepseek-ai/FlashMLA/blob/bfba1fdfafc28fd9eb9b8e91319033976339940c/README.md">FlashMLA — V4.1 interfaces, fusion and cache layouts</a> · 2026 (snapshot) <a class="ref-back" href="#cite-flashmla-v41-1" aria-label="Back to citation 8.1">↩1</a> <a class="ref-back" href="#cite-flashmla-v41-2" aria-label="Back to citation 8.2">↩2</a></li><li id="ref-deepselect-algorithm"><a class="ref-title" href="https://github.com/deepseek-ai/DeepSelect/blob/e90f113014a2b8ad49082ecc4829c4511b1e9c13/docs/DeepSelect-deep-dive.md">DeepSelect — threshold filtering, compaction and CUDA implementation</a> · 2026 (snapshot) <a class="ref-back" href="#cite-deepselect-algorithm-1" aria-label="Back to citation 9.1">↩</a></li><li id="ref-deepselect-current"><a class="ref-title" href="https://github.com/deepseek-ai/DeepSelect/blob/e90f113014a2b8ad49082ecc4829c4511b1e9c13/README.md">DeepSelect — TopK interfaces and measurement scope</a> · 2026 (snapshot) <a class="ref-back" href="#cite-deepselect-current-1" aria-label="Back to citation 10.1">↩</a></li><li id="ref-flashmla-hopper-sparse"><a class="ref-title" href="https://github.com/deepseek-ai/FlashMLA/blob/bfba1fdfafc28fd9eb9b8e91319033976339940c/docs/20250929-hopper-fp8-sparse-deep-dive.md">FlashMLA — Hopper FP8 sparse decoding deep dive</a> · 2025 (dated technical note) <a class="ref-back" href="#cite-flashmla-hopper-sparse-1" aria-label="Back to citation 11.1">↩</a></li><li id="ref-tilekernels-current"><a class="ref-title" href="https://github.com/deepseek-ai/TileKernels/blob/370fc7fcc09a6f7ea04679ee65c9a9f3b50f4a18/README.md">TileKernels — routing, quantization, mHC and Engram primitives</a> · 2026 (snapshot) <a class="ref-back" href="#cite-tilekernels-current-1" aria-label="Back to citation 12.1">↩</a></li><li id="ref-deepgemm-current"><a class="ref-title" href="https://github.com/deepseek-ai/DeepGEMM/blob/09e7d8e7edfb12b84042526bff814844b2c1dbbf/README.md">DeepGEMM — grouped GEMM, sparse indexers and Mega MoE</a> · 2026 (snapshot) <a class="ref-back" href="#cite-deepgemm-current-1" aria-label="Back to citation 13.1">↩1</a> <a class="ref-back" href="#cite-deepgemm-current-2" aria-label="Back to citation 13.2">↩2</a></li><li id="ref-nccl-stream-semantics"><a class="ref-title" href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/streams.html">NCCL — CUDA Stream Semantics</a> · 2026 (documentation snapshot) <a class="ref-back" href="#cite-nccl-stream-semantics-1" aria-label="Back to citation 14.1">↩</a></li><li id="ref-deepep-current"><a class="ref-title" href="https://github.com/deepseek-ai/DeepEP/blob/091d508330867de3e77c00c2c1afda14bb6e1219/README.md">DeepEP — current EP dispatch/combine and resource use</a> · 2026 (snapshot) <a class="ref-back" href="#cite-deepep-current-1" aria-label="Back to citation 15.1">↩</a></li><li id="ref-deepseek-v3"><a class="ref-title" href="https://arxiv.org/html/2412.19437v2">DeepSeek-V3 Technical Report</a> · 2024 <a class="ref-back" href="#cite-deepseek-v3-1" aria-label="Back to citation 16.1">↩</a></li><li id="ref-dualpipe-current"><a class="ref-title" href="https://github.com/deepseek-ai/DualPipe/blob/030ce4325f4ebeb437da4ebc6d00a70469dd58ae/README.md">DualPipe — bidirectional pipeline schedules and memory tradeoffs</a> · 2026 (snapshot) <a class="ref-back" href="#cite-dualpipe-current-1" aria-label="Back to citation 17.1">↩</a></li><li id="ref-bridge-ep-overlap"><a class="ref-title" href="https://github.com/NVIDIA-NeMo/Megatron-Bridge/blob/b3ab3095e5cfb10205585811a6002d1f5505bda2/docs/training/communication-overlap.md">Megatron Bridge — communication overlap and feature interactions</a> · 2026 (snapshot) <a class="ref-back" href="#cite-bridge-ep-overlap-1" aria-label="Back to citation 18.1">↩</a></li><li id="ref-deepinfer-runtime"><a class="ref-title" href="https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/README.md">DeepInfer — V4.1 offline runtime and serving boundaries</a> · 2026 (snapshot) <a class="ref-back" href="#cite-deepinfer-runtime-1" aria-label="Back to citation 19.1">↩</a></li><li id="ref-vllm-async-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-11-06-zero-mismatch-async-rl">Zero Mismatch, Simple Async RL: REINFORCE Zero, DeepSeek-V4.1 and Kimi K3.1</a> · 2026 <a class="ref-back" href="#cite-vllm-async-2026-1" aria-label="Back to citation 20.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="slime-verl.html"><small>Previous post</small>slime and verl: Scheduling, Policy Lag, and Recovery</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>

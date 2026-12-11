@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Self-Play：对手分布与能力迁移 · Shalfun</title><meta name="description" content="对上一版 checkpoint 的胜率，不能单独说明 self-play 的进步。对手池、动作合法性和跨游戏迁移需要分别评测。"><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/games-and-self-play.zh.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/games-and-self-play.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/games-and-self-play.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/games-and-self-play.html"><meta property="og:locale" content="zh_CN"><meta property="og:title" content="Self-Play：对手分布与能力迁移"><meta property="og:description" content="对上一版 checkpoint 的胜率，不能单独说明 self-play 的进步。对手池、动作合法性和跨游戏迁移需要分别评测。"><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/games-and-self-play.zh.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/games-and-self-play.zh.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.zh.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Self-Play：对手分布与能力迁移", "description": "对上一版 checkpoint 的胜率，不能单独说明 self-play 的进步。对手池、动作合法性和跨游戏迁移需要分别评测。", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "zh-CN", "mainEntityOfPage": "https://shalfun.github.io/blog/games-and-self-play.zh.html", "image": "https://shalfun.github.io/blog/assets/covers/games-and-self-play.zh.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">跳到正文</a>
+<nav class="navbar" aria-label="主导航"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog-zh" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog-zh">← Blog</a><nav class="language-switch" aria-label="阅读语言"><a href="games-and-self-play.html" lang="en" hreflang="en">EN</a><a href="games-and-self-play.zh.html" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a></nav></div>
+<header class="article-header"><h1>Self-Play：对手分布与能力迁移</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="TextArena 论文发布">主题日期 <time class="article-date" datetime="2025-04-15">2025.04.15</time></span><span class="article-updated">更新 <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="目录"><p>目录</p><div class="toc">
+<ul>
+<li><a href="#three-loops">三类 self-play 设置</a></li>
+<li><a href="#opponent-distribution">对手分布是目标函数的一部分</a></li>
+<li><a href="#league">对手池的组成与维护成本</a></li>
+<li><a href="#three-skills">动作合法性、策略水平与泛化</a></li>
+<li><a href="#grounding">自生成任务的反馈从哪里来</a></li>
+<li><a href="#programs">用模型生成控制程序</a></li>
+<li><a href="#evaluation">对抗测试与迁移评测</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">回到顶部 ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>目录</summary><div class="toc">
+<ul>
+<li><a href="#three-loops">三类 self-play 设置</a></li>
+<li><a href="#opponent-distribution">对手分布是目标函数的一部分</a></li>
+<li><a href="#league">对手池的组成与维护成本</a></li>
+<li><a href="#three-skills">动作合法性、策略水平与泛化</a></li>
+<li><a href="#grounding">自生成任务的反馈从哪里来</a></li>
+<li><a href="#programs">用模型生成控制程序</a></li>
+<li><a href="#evaluation">对抗测试与迁移评测</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/games-and-self-play.zh.svg" alt="三种策略形成循环；训练群体混合对手，独立评测集检验迁移。" width="800" height="420"></figure>
+<p>胜率总是相对于某个对手分布定义的。在非传递博弈中，对上一版 checkpoint 胜率 80%，并不意味着对更早策略或更广对手群体也有进步。</p>
+<p>Self-play 提供相对便宜的结果和自适应课程，同时也改变了衡量进步的分布。<strong>对手分布是训练目标的一部分</strong>，群体设计与评测方式需要和更新规则一起明确。</p>
+<h2 id="three-loops">三类 self-play 设置</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>循环</th>
+<th>谁提出挑战</th>
+<th>谁提供反馈</th>
+<th>主要失效方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>竞争性游戏</td>
+<td>同一环境中的另一个策略</td>
+<td>规则、奖励和对手反应</td>
+<td>只擅长针对狭窄对手</td>
+</tr>
+<tr>
+<td>出题者与解题者</td>
+<td>模型生成练习题</td>
+<td>执行、参考解或评委</td>
+<td>题目简单、无效或不相关</td>
+</tr>
+<tr>
+<td>评论者与行动者</td>
+<td>评论者挑战输出</td>
+<td>检查或文字批评</td>
+<td>两个角色认同同一错误前提</td>
+</tr>
+</tbody>
+</table></div>
+<p>这些循环可以组合，但反馈的可靠性需要分别检查。游戏分数可能客观，生成题目的质量却仍然含糊；评论者有把握地反对，也不等于提出了已验证的反例。</p>
+<p>TextArena 为竞争性文本环境和在线评测提供了统一框架。论文已提醒，排名同时体现玩法与接口遵循。后续 MindGames 竞赛分析更具体：不同游戏的测量效度不同，有些排名把战略能力与“在别人出错时存活”混在一起。<sup class="citation" id="cite-textarena-1"><a href="#ref-textarena" aria-label="参考文献 1: TextArena">[1]</a></sup> <sup class="citation" id="cite-mindgames-2026-1"><a href="#ref-mindgames-2026" aria-label="参考文献 2: MindGames: A Live Arena for Evaluating Social and Strategic Reasoning in Multi-Agent LLMs">[2]</a></sup></p>
+<p>游戏引擎给出规则下的胜负。要从胜负推断模型具备什么能力，还需要单独评测。只要接口错误也能决定胜负，这一区分就很重要。</p>
+<h2 id="opponent-distribution">对手分布是目标函数的一部分</h2>
+<p>设 <code>π</code> 是学习者，<code>ρ</code> 是对手，<code>μ</code> 是对手分布，训练目标为：</p>
+<div class="math-block">J(\pi;\mu)=\mathbb E_{\rho\sim\mu,\,\tau\sim(\pi,\rho,\mathcal E)}[R(\tau)].</div>
+
+<p>改变 <code>μ</code>，就改变了“更好”的含义。如果唯一对手反复上同一种诈唬的当，专门利用它就是对目标的合理求解，却不能证明普遍稳健的谈判能力。</p>
+<p>不需要 LLM，石头剪刀布就能展示问题。赢得 +1、输得 −1、平局为 0：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>我方动作／对手动作</th>
+<th>石头</th>
+<th>布</th>
+<th>剪刀</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>石头</td>
+<td>0</td>
+<td>−1</td>
+<td>+1</td>
+</tr>
+<tr>
+<td>布</td>
+<td>+1</td>
+<td>0</td>
+<td>−1</td>
+</tr>
+<tr>
+<td>剪刀</td>
+<td>−1</td>
+<td>+1</td>
+<td>0</td>
+</tr>
+</tbody>
+</table></div>
+<p>学习者若有 80% 概率出石头，另外两种各 10%，对只出剪刀的对手，期望收益是 <strong>+0.7</strong>；对选择最佳应对“布”的对手，收益变成 <strong>−0.7</strong>。一个参数都没改，同一策略就能显得极好或极差。</p>
+<section class="experiment" data-demo="population" aria-labelledby="population-title">
+<span class="evidence-label">对手改变分数</span>
+<h3 id="population-title">对一个对手很强，对另一个却容易被利用。</h3>
+<p class="experiment-intro">石头剪刀布：赢 +1，输 −1，平局 0。初始策略以 80% 概率出石头，其余概率平分给布与剪刀。</p>
+<div class="experiment-controls"><label><span>出石头的概率 <output data-value="rock">80.0%</output></span><input aria-label="选择石头的概率" name="rock" type="range" min="0" max="100" step="any" value="80"></label><div class="demo-presets" role="group" aria-label="策略预设"><button type="button" data-mixture="uniform">均匀混合</button><button type="button" data-mixture="rock">总出石头</button></div></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="fixed">+0.70</strong><span>面对总出剪刀的收益</span></div><div><strong data-result="worst">−0.70</strong><span>面对最优回应的收益</span></div><div><strong data-result="exploitability">0.70</strong><span>相对零博弈值的可利用度</span></div></div>
+<p class="experiment-explanation" data-result="detail">我们的混合：石头 80.0%，布 10.0%，剪刀 10.0%。对手最优回应：布。</p>
+<p class="experiment-footnote">这是零和示意游戏的精确期望，不调用 LLM，也不模拟对局。布与剪刀始终平分剩余概率。在大型游戏里，最优回应通常只能近似，因此一个被测对手未必揭示全部可利用度。</p>
+</section>
+
+<p>这个零和玩具游戏的均衡收益为零，对手针对我方混合策略的最佳响应收益，可以衡量可利用性。均匀混合的可利用性为零，纯动作则为一。大型语言游戏里通常算不出真正的最佳响应，因此学习到的可利用性测试，只是在所用攻击者与搜索预算下得到的下界。</p>
+<p>Rating 应同时附上收益矩阵。标量概括的是一个 <strong>明确指定的</strong> 锦标赛，矩阵则保留 A 胜 B、B 胜 C、C 胜 A 这样的非传递结构。</p>
+<h2 id="league">对手池的组成与维护成本</h2>
+<p>实用对手群体可以混合当前策略、历史 checkpoint、专门找漏洞的对手、脚本基线和独立训练的 agent。它们作用不同：旧版本暴露遗忘，针对性对手寻找弱点，简单基线检查复杂策略是否丢掉基本能力。</p>
+<p>难打的对手不一定值得多打。它可能暴露缺失策略，也可能只是在抓格式错误或接口 bug。增加该对手的采样权重之前，需要先区分失败原因，否则联赛可能花很多算力教错东西。</p>
+<p>可以将群体分为三个用途不同的池：允许自适应调整的训练群体、用于诊断弱点的开发群体、永不影响课程决策的冻结评测群体。还要留出新规则和角色分配，不能仅对熟悉游戏换随机种子。</p>
+<p>MindGames 的固定参照集设计很有启发：稳定对手和角色平衡的赛程，使后续比较更可解释。错误归因同样重要：若 agent 因对手输出非法动作而“获胜”，不能默默把它当成与战略胜利相同的证据。<sup class="citation" id="cite-mindgames-2026-2"><a href="#ref-mindgames-2026" aria-label="参考文献 2: MindGames: A Live Arena for Evaluating Social and Strategic Reasoning in Multi-Agent LLMs">[2]</a></sup></p>
+<p>对手池的维护也需要计算资源。旧策略要存、要评；均匀配对会继续打已经解决的对手，过激的自适应又容易追噪声。一个对手的边际价值，取决于它是否仍然暴露了需要训练的独立弱点。</p>
+<h2 id="three-skills">动作合法性、策略水平与泛化</h2>
+<p>游戏评测至少要区分三个问题：</p>
+<ol>
+<li>系统能否在当前状态输出合法动作？</li>
+<li>能否在合法动作中选择强动作？</li>
+<li>换对手、规则、观察或目标后，能力能否迁移？</li>
+</ol>
+<p>AutoHarness 说明为什么要单独识别第一项。它用生成代码检查动作合法性，可以提高小模型性能，不必让每次合法性判断都留在语言模型推理里。报告结果只覆盖具体测试环境，自动生成的检查器仍需独立验证。<sup class="citation" id="cite-autoharness-2026-1"><a href="#ref-autoharness-2026" aria-label="参考文献 3: AutoHarness: improving LLM agents by automatically synthesizing a code harness">[3]</a></sup></p>
+<p>强规则检查器当然有产品价值。只有把结果解释为纯模型战略能力时，它才成为混淆。应把两个模型放在同一个检查器下比较，再用同一个模型比较两个检查器；否则就很难分清收益来自模型还是检查器。</p>
+<p>11 月的社会游戏研究提供了更直接的学习结果：使用可验证游戏结果训练交流与协调，并评估留出游戏和未见对手。其训练内收益大于迁移收益，而且在报告设置中，单席位训练、其余参与者冻结，比一起训练整个群体更稳定。<sup class="citation" id="cite-social-games-2026-1"><a href="#ref-social-games-2026" aria-label="参考文献 4: Exploring Multi-Player Social Games as Verifiable Training Grounds for Large Language Models">[4]</a></sup></p>
+<p>固定队友或对手，有助于分离学习者本身的贡献。学习者、队友、对手一起变，奖励变好就更难归因。<strong>固定分布的训练阶段有助于归因</strong>，即使整个系统使用不断演化的群体。</p>
+<p>社会推理游戏玩得好，也不等于助手普遍可信。游戏可以合理奖励诈唬，助手任务则可能要求坦诚与遵守用户约束。迁移必须在目标任务的目标函数下评估，不能靠都含有“社会”一词来推断。</p>
+<h2 id="grounding">自生成任务的反馈从哪里来</h2>
+<p>出题与解题系统可以生成大量任务。训练价值取决于任务的有效性、信息量，以及向目标能力的迁移。</p>
+<p><em>Test-Time Self-Play</em> 生成围绕目标题的练习，并用执行反馈训练出题者与解题者。“无需验证器”说的是不需要最终目标题的强验证器，练习环境仍然为学习信号提供依据。其报告也指出，初始策略对正确解法的覆盖接近零时仍然困难。<sup class="citation" id="cite-ttsp-2026-1"><a href="#ref-ttsp-2026" aria-label="参考文献 5: Test-Time Self-Play: Scaling without a Verifier">[5]</a></sup></p>
+<p>出题者、解题者和检查器需要配合：出题者要提出值得做的题，解题者要有办法从中学习，检查器要奖励题目真正要求的东西。只强化出题者，可能产生一大堆能骗过弱检查器的例子；只强化检查器，又可能缺少难度合适的训练题。</p>
+<p>2026 年的自博弈观点论文，把数据价值、迁移与可靠性列为独立研究问题。它是一份研究议程，不是自生成经验含有无限有效信息的证据。<sup class="citation" id="cite-selfplay-perspective-2026-1"><a href="#ref-selfplay-perspective-2026" aria-label="参考文献 6: Toward LLM Self-Play Under Data Scarcity: Effectiveness, Generalizability, and Trustworthiness">[6]</a></sup></p>
+<p>竞争游戏之外，on-policy distillation 提供了相关思路：让学习者走到自己的状态，再让强教师在那里提供密集指导。新手需要的是对自己实际错误的反馈，不只是观察专家常到达的状态。但教师分布也不是不会错的验证器。<sup class="citation" id="cite-opd-thinking-machines-1"><a href="#ref-opd-thinking-machines" aria-label="参考文献 7: On-Policy Distillation - Thinking Machines Lab">[7]</a></sup></p>
+<h2 id="programs">用模型生成控制程序</h2>
+<p>语言模型不必永远决定每一帧的动作。它可以花开发预算写控制器、测试、冻结，再由程序便宜地执行。</p>
+<p>Coding4Games 用通过视觉观察和标准玩家输入工作的独立游戏程序研究这种区别。开发与测试分离尤其重要：模型可以在开发时探索，最终控制器却必须在独立运行中、不再调用模型的情况下工作。<sup class="citation" id="cite-coding4games-2026-1"><a href="#ref-coding4games-2026" aria-label="参考文献 8: Coding4Games: Can Modern Coding Agents Play Modern Video Games?">[8]</a></sup></p>
+<p>这是在时间上搬移计算。如果控制器开发花 100 单位，每局省 2 单位，那么在不计维护与质量差异前，超过 50 局相似任务才能回本。一次性谜题可能直接推理更好；重复控制任务则可能更适合生成可复用的程序。</p>
+<p>成本比较需要同时包含控制器开发成本与每局运行成本。生成控制器与模型逐步选动作都能玩游戏，但成本曲线不同。再看 held-out 关卡，才能知道前期开发换来的是可复用策略，还是只适配开发集的程序。</p>
+<h2 id="evaluation">对抗测试与迁移评测</h2>
+<p>游戏不只让奖励便宜，也能使奖励投机可测。Hack-Verifiable TextArena 故意放入可检测漏洞，让奖励投机能够机械识别。这提供了有用校准集，但未知漏洞仍在其覆盖之外。<sup class="citation" id="cite-hackarena-2026-1"><a href="#ref-hackarena-2026" aria-label="参考文献 9: Hack-Verifiable Environments:Towards Evaluating Reward Hacking at Scale">[9]</a></sup></p>
+<p>评估联赛收益，需要一起比较旧 checkpoint、未见对手、变动规则和不同观察格式。非法动作、环境失败、正常失利、已检测 exploit 分开记，再抽查一些赢局。迁移则另设任务和成功条件。</p>
+<p>待验证的假设是：保留多样对手，同时跟踪合法性与 exploitability，比只对最新 checkpoint 训练能获得更稳定的迁移。它的训练曲线可能更难看，因为它一直在暴露弱点，而不是把弱点从对手池里移走。</p>
+<p>如果最新 checkpoint 的 baseline 能以更低成本达到相同的 held-out 性能和稳健性，就没有必要增加群体维护。如果合法动作检查解释了大部分收益，这部分贡献应归给 harness。开头的 80% 胜率代表多少进步，需要通过这些对照确定。</p><section class="references" aria-labelledby="references"><h2 id="references">参考文献</h2><ol><li id="ref-textarena"><a class="ref-title" href="https://arxiv.org/html/2504.11442v2">TextArena</a> · 2025 <a class="ref-back" href="#cite-textarena-1" aria-label="返回正文引用 1.1">↩</a></li><li id="ref-mindgames-2026"><a class="ref-title" href="https://arxiv.org/html/2605.29512v1">MindGames: A Live Arena for Evaluating Social and Strategic Reasoning in Multi-Agent LLMs</a> · 2026 <a class="ref-back" href="#cite-mindgames-2026-1" aria-label="返回正文引用 2.1">↩1</a> <a class="ref-back" href="#cite-mindgames-2026-2" aria-label="返回正文引用 2.2">↩2</a></li><li id="ref-autoharness-2026"><a class="ref-title" href="https://arxiv.org/html/2603.03329v1">AutoHarness: improving LLM agents by automatically synthesizing a code harness</a> · 2026 <a class="ref-back" href="#cite-autoharness-2026-1" aria-label="返回正文引用 3.1">↩</a></li><li id="ref-social-games-2026"><a class="ref-title" href="https://arxiv.org/html/2611.31821v1">Exploring Multi-Player Social Games as Verifiable Training Grounds for Large Language Models</a> · 2026 <a class="ref-back" href="#cite-social-games-2026-1" aria-label="返回正文引用 4.1">↩</a></li><li id="ref-ttsp-2026"><a class="ref-title" href="https://arxiv.org/html/2611.07367v1">Test-Time Self-Play: Scaling without a Verifier</a> · 2026 <a class="ref-back" href="#cite-ttsp-2026-1" aria-label="返回正文引用 5.1">↩</a></li><li id="ref-selfplay-perspective-2026"><a class="ref-title" href="https://arxiv.org/html/2611.08908v1">Toward LLM Self-Play Under Data Scarcity: Effectiveness, Generalizability, and Trustworthiness</a> · 2026 <a class="ref-back" href="#cite-selfplay-perspective-2026-1" aria-label="返回正文引用 6.1">↩</a></li><li id="ref-opd-thinking-machines"><a class="ref-title" href="https://thinkingmachines.ai/blog/on-policy-distillation/">On-Policy Distillation - Thinking Machines Lab</a> · 2025 <a class="ref-back" href="#cite-opd-thinking-machines-1" aria-label="返回正文引用 7.1">↩</a></li><li id="ref-coding4games-2026"><a class="ref-title" href="https://arxiv.org/html/2611.31974v1">Coding4Games: Can Modern Coding Agents Play Modern Video Games?</a> · 2026 <a class="ref-back" href="#cite-coding4games-2026-1" aria-label="返回正文引用 8.1">↩</a></li><li id="ref-hackarena-2026"><a class="ref-title" href="https://arxiv.org/html/2605.20744v1">Hack-Verifiable Environments:Towards Evaluating Reward Hacking at Scale</a> · 2026 <a class="ref-back" href="#cite-hackarena-2026-1" aria-label="返回正文引用 9.1">↩</a></li></ol></section><nav class="article-end" aria-label="更多文章"><a href="model-architecture.zh.html"><small>上一篇</small>大模型架构：MoE、注意力与持久状态</a><a href="agent-security.zh.html"><small>下一篇</small>Agent 安全：授权、上下文压缩与任务恢复</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.zh.xml">RSS</a></footer></body></html>

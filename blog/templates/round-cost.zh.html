@@ -1,0 +1,10 @@
+<section class="experiment" data-demo="round-cost" aria-labelledby="round-cost-title">
+<span class="evidence-label">每个提交 token 的耗时</span>
+<h3 id="round-cost-title">接受得更多，也可能更慢。</h3>
+<p class="experiment-intro">把 target AR decode 归一化为每 token 一个时间单位。每轮 speculation 要支付 draft、verification 和无法隐藏的开销。比较两组示意参数，也可以自行调整。</p>
+<div class="demo-presets js-only"><button type="button" data-round="cheap">5 token / 1.5 单位</button><button type="button" data-round="long">8 token / 2.8 单位</button></div>
+<div class="experiment-controls"><label><span>平均提交 token 数 τ <output data-value="accepted">5.0</output></span><input aria-label="每轮平均提交 token 数，含 bonus 或 correction" name="accepted" type="range" min="1" max="16" step="0.1" value="5"></label><label><span>Draft 耗时 <output data-value="draft">0.30</output></span><input aria-label="Draft 耗时，以 baseline 每 token 时间为单位" name="draft" type="range" min="0.1" max="2" step="0.1" value="0.3"></label><label><span>Verification 耗时 <output data-value="verify">1.00</output></span><input aria-label="Verification 耗时，以 baseline 每 token 时间为单位" name="verify" type="range" min="0.5" max="3" step="0.1" value="1"></label><label><span>其他轮次开销 <output data-value="overhead">0.20</output></span><input aria-label="无法隐藏的开销，以 baseline 每 token 时间为单位" name="overhead" type="range" min="0" max="0.5" step="0.05" value="0.2"></label></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="round">1.50</strong><span>每轮时间单位</span></div><div><strong data-result="tpot">0.300</strong><span>每个提交 token 的时间单位</span></div><div><strong data-result="speed">3.33×</strong><span>相对 target AR decode 的加速</span></div></div>
+<p class="experiment-explanation" data-result="detail">5.0 个提交 token 分摊 1.50 单位的轮次耗时。这组参数比归一化的 AR baseline 更快。</p>
+<p class="experiment-footnote">期望值玩具模型，并非 DFlash 实测。固定可提出 15 个 token，含 bonus / correction 时 τ 最高为 16。控件独立调节，真实 acceptance 与成本有耦合。相加的是 overlap 后仍在关键路径上的开销。忽略 prefill、排队、训练成本和效果验证。</p>
+</section>

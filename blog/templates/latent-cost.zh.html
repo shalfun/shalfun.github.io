@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="latent-cost" aria-labelledby="latent-cost-title">
+<span class="evidence-label">假设耗时</span>
+<h3 id="latent-cost-title">隐藏的一步，仍然有成本。</h3>
+<p class="experiment-intro">固定 baseline：prefill 200 ms，100 个推理 token、每个 10 ms，20 个答案 token、每个 10 ms。固定 prefill 和答案成本，调整 latent 路径。</p>
+<div class="experiment-controls"><label><span>Latent 步数<output data-value="steps">20</output></span><input aria-label="Latent 步数" name="steps" type="range" min="1" max="100" step="1" value="20"></label><label><span>每个 latent step 的毫秒数<output data-value="stepMs">15 ms</output></span><input aria-label="每个 latent step 的毫秒数" name="stepMs" type="range" min="1" max="80" step="1" value="15"></label><label><span>额外控制开销（ms）<output data-value="overheadMs">20 ms</output></span><input aria-label="额外控制开销（ms）" name="overheadMs" type="range" min="0" max="400" step="10" value="20"></label></div>
+<div class="metric-grid " role="status" aria-live="polite"><div><strong data-result="baseline">1,400 ms</strong><span>显式 CoT baseline</span></div><div><strong data-result="latent">720 ms</strong><span>包含答案的 latent 路径</span></div><div><strong data-result="speed">1.94×</strong><span>Baseline 耗时 / latent 耗时</span></div></div>
+<p class="experiment-explanation" data-result="detail">20 个 latent steps 花费 300 ms。加上 20 ms 额外控制开销等，总耗时 720 ms。</p>
+<p class="experiment-footnote">算术示意，非模型 benchmark。假设任务质量可比、每步耗时固定，未建模 batch、context、KV 容量与设备分配的变化。</p>
+</section>

@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="selection" aria-labelledby="selection-title">
+<span class="evidence-label">Opportunities for judge error</span>
+<h3 id="selection-title">One percent per candidate is not one percent per search.</h3>
+<p class="experiment-intro">Inspect 50 incorrect candidates with an independent 1% false-acceptance probability each. These are opportunities for an error, not estimates of a delivered answer's accuracy.</p>
+<div class="experiment-controls"><label><span>Incorrect candidates N <output data-value="n">50</output></span><input aria-label="Number of incorrect candidates" name="n" type="range" min="1" max="200" value="50"></label><label><span>False-acceptance probability f <output data-value="f">1.0%</output></span><input aria-label="False-acceptance probability per incorrect candidate" name="f" type="range" min="0" max="10" step="0.1" value="1"></label></div>
+<div class="metric-grid two-metrics" role="status" aria-live="polite"><div><strong data-result="any">39.5%</strong><span>Probability of at least one false acceptance</span></div><div><strong data-result="expected">0.50</strong><span>Expected count of false acceptances</span></div></div>
+<div class="probability-track" aria-hidden="true"><span data-bar="any" style="width:39.4994%"></span></div>
+<p class="experiment-footnote">Independent, identical error probabilities on incorrect candidates: 1 − (1 − f)ᴺ and Nf. Actual search can target systematic errors. No assumption about a final selector is made, so this chart does not compute final-answer error or real model performance.</p>
+</section>

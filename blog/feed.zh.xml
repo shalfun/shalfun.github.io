@@ -1,0 +1,170 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss version="2.0">
+  <channel>
+    <title>Xiaofan Li · Blog</title>
+    <link>https://shalfun.github.io/#blog-zh</link>
+    <description>李晓帆关于模型、系统和机器人的技术文章。</description>
+    <language>zh-CN</language>
+    <lastBuildDate>Fri, 04 Dec 2026 00:00:00 +0800</lastBuildDate>
+    <item>
+      <title>DeepSeek V4.1 Flash：CSA2、MoE 与 Infra 成本</title>
+      <link>https://shalfun.github.io/blog/deepseek-v41-infra.zh.html</link>
+      <guid>https://shalfun.github.io/blog/deepseek-v41-infra.zh.html</guid>
+      <description>CED、CSA2 和 MoE 的成本，以及 VLM 训练中的 mixed-grid 合批、CUDA Graph 实测、长文档 CP 方案和 DCP 恢复验证。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>模型基础设施</category>
+    </item>
+    <item>
+      <title>Looped Transformer：效果与推理成本</title>
+      <link>https://shalfun.github.io/blog/looped-transformers.zh.html</link>
+      <guid>https://shalfun.github.io/blog/looped-transformers.zh.html</guid>
+      <description>共享权重确实省存储。一个正确答案最终能不能更便宜，还要看循环次数、KV 状态和输出长度。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>架构</category>
+    </item>
+    <item>
+      <title>仿真审计：参数、控制与评分</title>
+      <link>https://shalfun.github.io/blog/simulation-reality.zh.html</link>
+      <guid>https://shalfun.github.io/blog/simulation-reality.zh.html</guid>
+      <description>以 Bo Peng、Wenhao Chai、Zhifei Li 的 RoboDojo 审计为例，分析仿真中的参数送达、控制语义与评分。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>机器人</category>
+    </item>
+    <item>
+      <title>评测与 Reward Hacking</title>
+      <link>https://shalfun.github.io/blog/evaluation-and-reward.zh.html</link>
+      <guid>https://shalfun.github.io/blog/evaluation-and-reward.zh.html</guid>
+      <description>Judge 在随机样本上很准，策略却可能逐渐找到它罕见的误判。评测得跟上这个分布变化，分数上涨才有解释。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>学习</category>
+    </item>
+    <item>
+      <title>Agent 安全：授权、上下文压缩与任务恢复</title>
+      <link>https://shalfun.github.io/blog/agent-security.zh.html</link>
+      <guid>https://shalfun.github.io/blog/agent-security.zh.html</guid>
+      <description>Prompt injection 被拒绝后，仍可能通过摘要或重试重新进入执行流程。这里讨论授权来源、监控覆盖和恢复时的前置检查。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>系统</category>
+    </item>
+    <item>
+      <title>大模型架构：MoE、注意力与持久状态</title>
+      <link>https://shalfun.github.io/blog/model-architecture.zh.html</link>
+      <guid>https://shalfun.github.io/blog/model-architecture.zh.html</guid>
+      <description>MoE、MLA、循环深度和混合注意力，把成本分摊到权重、计算、KV cache 和通信。只看参数量，很容易漏掉这些取舍。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>架构</category>
+    </item>
+    <item>
+      <title>长上下文与 Agent 记忆</title>
+      <link>https://shalfun.github.io/blog/context-and-memory.zh.html</link>
+      <guid>https://shalfun.github.io/blog/context-and-memory.zh.html</guid>
+      <description>长上下文能放下更多信息，Agent 记忆还需要处理修正、过期和删除。结合 KV 成本、记忆分层和评测方法讨论这些问题。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>系统</category>
+    </item>
+    <item>
+      <title>Agent Harness：状态、恢复与评测</title>
+      <link>https://shalfun.github.io/blog/agent-harness.zh.html</link>
+      <guid>https://shalfun.github.io/blog/agent-harness.zh.html</guid>
+      <description>从任务状态、带版本的验证记录和中断恢复，讨论 Agent harness 的设计，以及如何区分模型与 harness 对结果的影响。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>系统</category>
+    </item>
+    <item>
+      <title>DFlash：并行 Drafting 与 Serving 成本</title>
+      <link>https://shalfun.github.io/blog/dflash.zh.html</link>
+      <guid>https://shalfun.github.io/blog/dflash.zh.html</guid>
+      <description>DFlash 的 Llama 对比里，有一组接受长度短于 EAGLE-3，速度反而更快。从 block drafting 和每轮耗时看，这个结果并不矛盾。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>推理</category>
+    </item>
+    <item>
+      <title>与 Agent 协作：验证与能力保留</title>
+      <link>https://shalfun.github.io/blog/critical-thinking-agents.zh.html</link>
+      <guid>https://shalfun.github.io/blog/critical-thinking-agents.zh.html</guid>
+      <description>分析 Agent 辅助工作中的验证、review 成本与理解能力，以及现有生产率和学习研究能够支持的结论。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>实践</category>
+    </item>
+    <item>
+      <title>全身控制：Motion Prior 与接触反馈</title>
+      <link>https://shalfun.github.io/blog/whole-body-control.zh.html</link>
+      <guid>https://shalfun.github.io/blog/whole-body-control.zh.html</guid>
+      <description>结合 SONIC、SuperMimic 和接触操作，分析运动覆盖、训练成本、梯度可靠性，以及物体交互所需的观测。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>机器人</category>
+    </item>
+    <item>
+      <title>slime 与 verl：调度、Policy Lag 和恢复</title>
+      <link>https://shalfun.github.io/blog/slime-verl.zh.html</link>
+      <guid>https://shalfun.github.io/blog/slime-verl.zh.html</guid>
+      <description>在固定 GPU 预算下，从 rollout 布局、轨迹归约、策略校正、权重发布和恢复路径比较 slime 与 verl。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>RL 系统</category>
+    </item>
+    <item>
+      <title>Self-Play：对手分布与能力迁移</title>
+      <link>https://shalfun.github.io/blog/games-and-self-play.zh.html</link>
+      <guid>https://shalfun.github.io/blog/games-and-self-play.zh.html</guid>
+      <description>对上一版 checkpoint 的胜率，不能单独说明 self-play 的进步。对手池、动作合法性和跨游戏迁移需要分别评测。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>学习</category>
+    </item>
+    <item>
+      <title>稀疏注意力：训练与推理成本</title>
+      <link>https://shalfun.github.io/blog/sparse-attention-cost.zh.html</link>
+      <guid>https://shalfun.github.io/blog/sparse-attention-cost.zh.html</guid>
+      <description>Attention kernel 快 8 倍，整个模型可能只快 1.37 倍。筛选、反向、KV 常驻和通信，会决定最后还能省下多少。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>模型架构</category>
+    </item>
+    <item>
+      <title>Agentic RL：奖励设计与 Rollout 一致性</title>
+      <link>https://shalfun.github.io/blog/agentic-rl.zh.html</link>
+      <guid>https://shalfun.github.io/blog/agentic-rl.zh.html</guid>
+      <description>GRPO 能从一批数据中学到多少，取决于组内奖励是否有差异、verifier 是否判对任务，以及 rollout 与训练策略之间的偏差。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>学习</category>
+    </item>
+    <item>
+      <title>Latent Reasoning：监督、循环更新与推理成本</title>
+      <link>https://shalfun.github.io/blog/latent-reasoning.zh.html</link>
+      <guid>https://shalfun.github.io/blog/latent-reasoning.zh.html</guid>
+      <description>Coconut、CODI、Soft Thinking 和 recurrent depth 承载中间计算的方式不同。监督怎么给、梯度怎么走、何时停、推理花多少钱，要逐项拆开看。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>推理机制</category>
+    </item>
+    <item>
+      <title>投机解码：采样正确性与推理成本</title>
+      <link>https://shalfun.github.io/blog/speculative-decoding.zh.html</link>
+      <guid>https://shalfun.github.io/blog/speculative-decoding.zh.html</guid>
+      <description>从拒绝采样推导分布保持，再分析接受率、draft 开销和 verification 成本如何影响端到端加速。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>推理</category>
+    </item>
+    <item>
+      <title>Test-Time Compute：搜索、验证与预算分配</title>
+      <link>https://shalfun.github.io/blog/test-time-compute.zh.html</link>
+      <guid>https://shalfun.github.io/blog/test-time-compute.zh.html</guid>
+      <description>八次尝试里有正确答案，不代表最后能选对。多出来的推理预算，究竟应该花在生成、选择还是验证上？</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>推理预算</category>
+    </item>
+    <item>
+      <title>原生多模态：表示、训练目标与路由</title>
+      <link>https://shalfun.github.io/blog/native-multimodal.zh.html</link>
+      <guid>https://shalfun.github.io/blog/native-multimodal.zh.html</guid>
+      <description>从输入表示、参数共享、训练目标和输出通路，分析多模态学习与推理中的取舍。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>多模态</category>
+    </item>
+    <item>
+      <title>GPU 卡池分配：Serving 容量与可训练模型规模</title>
+      <link>https://shalfun.github.io/blog/gpu-budget.zh.html</link>
+      <guid>https://shalfun.github.io/blog/gpu-budget.zh.html</guid>
+      <description>拿 256 张 H100 算一遍：先给满足 SLO 的推理服务留卡，再用训练期限、token 预算和单卡显存，反推能训多大的模型。</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>系统工程</category>
+    </item>
+  </channel>
+</rss>

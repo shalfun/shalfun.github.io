@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sparse Attention: Training and Inference Cost · Shalfun</title><meta name="description" content="An 8× attention-kernel speedup can become 1.37× for the whole model. Selection, backward, KV residency, and communication decide how much survives."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/sparse-attention-cost.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/sparse-attention-cost.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/sparse-attention-cost.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/sparse-attention-cost.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="Sparse Attention: Training and Inference Cost"><meta property="og:description" content="An 8× attention-kernel speedup can become 1.37× for the whole model. Selection, backward, KV residency, and communication decide how much survives."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/sparse-attention-cost.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/sparse-attention-cost.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/compute-models.js"></script><script defer src="assets/compute-widgets.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Sparse Attention: Training and Inference Cost", "description": "An 8× attention-kernel speedup can become 1.37× for the whole model. Selection, backward, KV residency, and communication decide how much survives.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/sparse-attention-cost.html", "image": "https://shalfun.github.io/blog/assets/covers/sparse-attention-cost.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="sparse-attention-cost.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="sparse-attention-cost.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>Sparse Attention: Training and Inference Cost</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Native Sparse Attention paper">Topic date <time class="article-date" datetime="2025-02-16">2025.02.16</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#taxonomy">Which costs each design reduces</a></li>
+<li><a href="#flops">A FLOP model that includes context</a></li>
+<li><a href="#state">Computation, KV reads, and resident memory</a></li>
+<li><a href="#methods">Three sparse-attention approaches and their training costs</a></li>
+<li><a href="#selector">When the selector becomes the expensive component</a></li>
+<li><a href="#linear">State size and information retention in linear attention</a></li>
+<li><a href="#distributed">Sparse communication under context parallelism</a></li>
+<li><a href="#amdahl">Estimating end-to-end speedup with Amdahl’s law</a></li>
+<li><a href="#practice">Selecting and evaluating a sparse design</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#taxonomy">Which costs each design reduces</a></li>
+<li><a href="#flops">A FLOP model that includes context</a></li>
+<li><a href="#state">Computation, KV reads, and resident memory</a></li>
+<li><a href="#methods">Three sparse-attention approaches and their training costs</a></li>
+<li><a href="#selector">When the selector becomes the expensive component</a></li>
+<li><a href="#linear">State size and information retention in linear attention</a></li>
+<li><a href="#distributed">Sparse communication under context parallelism</a></li>
+<li><a href="#amdahl">Estimating end-to-end speedup with Amdahl’s law</a></li>
+<li><a href="#practice">Selecting and evaluating a sparse design</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/sparse-attention-cost.svg" alt="A dense attention grid becomes block sparse, while separate boxes retain selection, stored state, and communication costs." width="800" height="420"></figure>
+<p>An eightfold attention-kernel speedup can become just <strong>1.37×</strong> for the model. The arithmetic is simple: give attention 40% of baseline time and add selector and movement overhead equal to 8% of that baseline. Even with no new overhead, the gain would be only 1.51×.</p>
+<p>A sparse-attention result needs this end-to-end accounting together with a quality evaluation. The access pattern may omit evidence needed by the task even when the kernel correctly implements the specified algorithm.</p>
+<p>The cost model below covers attention arithmetic, stored state, selection, backward, and communication. The <a href="model-architecture.html">architecture survey</a> sets out the broader resource accounts; the focus here is the conversion from sparsity to measured cost.</p>
+<h2 id="taxonomy">Which costs each design reduces</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Design</th>
+<th>Primary saving</th>
+<th>What does not automatically shrink</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FlashAttention</td>
+<td>HBM traffic and temporary attention-matrix storage through tiled exact computation</td>
+<td>Number of allowed query–key interactions</td>
+</tr>
+<tr>
+<td>GQA / MQA</td>
+<td>KV heads and associated state/traffic</td>
+<td>Number of query heads or attention over sequence positions</td>
+</tr>
+<tr>
+<td>MLA</td>
+<td>Per-token cached representation, with architecture-specific positional components</td>
+<td>Number of history positions searched</td>
+</tr>
+<tr>
+<td>Sparse token/block attention</td>
+<td>Expensive interactions with selected positions</td>
+<td>All stored KV, selector cost, or communications</td>
+</tr>
+<tr>
+<td>Sliding-window / hybrid attention</td>
+<td>History accessed or retained in windowed layers</td>
+<td>Global layers and long-range information requirements</td>
+</tr>
+<tr>
+<td>Linear / recurrent attention</td>
+<td>Sequence history represented by a finite state</td>
+<td>State-matrix dimensions, hybrid global caches, or information loss</td>
+</tr>
+<tr>
+<td>Quantization</td>
+<td>Bytes per weight/state and supported arithmetic cost</td>
+<td>The attention connectivity pattern</td>
+</tr>
+<tr>
+<td>MoE</td>
+<td>Expert computation activated per token</td>
+<td>Total resident expert weights and all-to-all traffic</td>
+</tr>
+</tbody>
+</table></div>
+<p>FlashAttention computes dense attention exactly in the algorithmic sense, with normal floating-point differences. It avoids materializing the full score matrix in HBM by tiling and online softmax. Dense FlashAttention still has quadratic attention arithmetic in sequence length. Its block-sparse extension is a separate approximation. FlashAttention-3 further improves Hopper execution through asynchronous scheduling and low-precision techniques; its precision settings are part of the comparison. <sup class="citation" id="cite-flashattention-1"><a href="#ref-flashattention" aria-label="Reference 1: FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness">[1]</a></sup> <sup class="citation" id="cite-flashattention3-1"><a href="#ref-flashattention3" aria-label="Reference 2: FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision">[2]</a></sup></p>
+<p>GQA shares KV heads among query heads. It does not select fewer history tokens. MLA compresses a different dimension of state. A model can combine these ideas with sparse access, but the mechanisms and savings must be accounted for separately. <sup class="citation" id="cite-gqa-1"><a href="#ref-gqa" aria-label="Reference 3: GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints">[3]</a></sup> <sup class="citation" id="cite-deepseek-v2-1"><a href="#ref-deepseek-v2" aria-label="Reference 4: DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model">[4]</a></sup></p>
+<p>This distinction also prevents a hardware mistake: NVIDIA's <strong>2:4 structured-sparsity</strong> Tensor Core peak is not a performance entitlement for sparse attention. Skipping attention blocks does not mean all of the model's matrix multiplications satisfy that hardware format.</p>
+<h2 id="flops">A FLOP model that includes context</h2>
+<p>Let <code>N</code> be dense parameters contributing to the usual parameter-multiply estimate, <code>L</code> layers, <code>d</code> total query-head width, and <code>S</code> sequence length. Count a multiply-add as two FLOPs. If <code>E</code> is the set of allowed query–key position pairs, a useful forward approximation is:</p>
+<div class="math-block">F_{\mathrm{prefill}}\approx 2NS+4Ld|E|.</div>
+
+<p>The second term covers QK and attention–V matrix products, assuming equal key/value head widths. For full causal attention, <code>|E| = S(S+1)/2</code>; a full noncausal square has <code>S²</code> pairs. Projection and MLP work belong in the parameter term. Softmax, normalization, routing, logits, and implementation details require additional accounting.</p>
+<p>For dense autoregressive decode at context <code>S</code>:</p>
+<div class="math-block">F_{\mathrm{decode/token}}\approx 2N+4LdS.</div>
+
+<p>A sparse design replaces the expensive <code>S</code> interactions with a selected budget <code>k</code>, but adds a selector and possibly compression/window branches:</p>
+<div class="math-block">F_{\mathrm{sparse/token}}\approx 2N+4Ldk
++F_{\mathrm{select}}+F_{\mathrm{other\ branches}}.</div>
+
+<p>If the selector scores every cached index entry, its own scan still grows with <code>S</code>. “Constant top-k” therefore does not imply constant total decode cost.</p>
+<p>For training on <code>D</code> tokens packed into sequences of length <code>S</code>, a rough forward-plus-backward estimate is:</p>
+<div class="math-block">C_{\mathrm{train}}\approx 6ND+
+12Ld\,\frac{D}{S}|E|.</div>
+
+<p>The factor of three from forward to training is an approximation for the matrix operations, not a complete profiler. Activation recomputation, optimizer operations, padding, load imbalance, and communication affect real work or time. Long-context attention can make the usual <strong>6ND-only</strong> estimate materially optimistic. For MoE or looped networks, replace the dense parameter proxy with executed work; total checkpoint parameters are the wrong multiplier.</p>
+<p>The context term makes the workload profile relevant to sparse-method selection. At short context, MLP and projection work can dominate. At long context, especially after MoE reduces active MLP work, the same attention optimization can be much more consequential.</p>
+<h2 id="state">Computation, KV reads, and resident memory</h2>
+<p>For conventional equal-width K/V heads, raw KV storage across active requests is approximately:</p>
+<div class="math-block">M_{\mathrm{KV}}=2bLh_{\mathrm{KV}}d_h\sum_i S_i.</div>
+
+<p>Here <code>b</code> is bytes per cached element. This is aggregate state before sharding, replication, fragmentation, and cache metadata. It is not the MLA formula, and recurrent or hybrid layers need their own state terms.</p>
+<p>Consider <strong>80 layers, eight KV heads, head dimension 128, BF16 KV, and 32,768 tokens</strong>. One request needs <strong>10 GiB of raw KV</strong>; 32 such requests need <strong>320 GiB</strong>. If an attention operation selects only 2,048 positions, a future query may still need any of the other positions. Keeping the original cache while reading a subset reduces traffic, not that 320 GiB residency requirement.</p>
+<p>Eviction changes the retention policy; compression changes representation; offload changes location. Each can reduce serving-GPU memory, but each introduces a different quality or movement cost. PagedAttention primarily reduces allocation waste and enables sharing; it does not erase the information content of the cache. <sup class="citation" id="cite-pagedattention-1"><a href="#ref-pagedattention" aria-label="Reference 5: Efficient Memory Management for Large Language Model Serving with PagedAttention">[5]</a></sup></p>
+<p>This is also why weight sharing in a <a href="looped-transformers.html#cache">Looped Transformer</a> does not establish shared KV. Reusing projection weights on a different state can produce different keys and values.</p>
+<h2 id="methods">Three sparse-attention approaches and their training costs</h2>
+<p><strong>Post-hoc prefill sparsity.</strong> MInference chooses attention-head pattern families and constructs sparse indices at runtime. FlexPrefill adapts patterns and budgets to the current input and head. They target the long-prompt prefill bottleneck without requiring full model pretraining. Their gains do not automatically apply to decode, backward, or original pretraining cost. <sup class="citation" id="cite-minference-1"><a href="#ref-minference" aria-label="Reference 6: MInference 1.0: Accelerating Pre-filling for Long-Context LLMs via Dynamic Sparse Attention">[6]</a></sup> <sup class="citation" id="cite-flexprefill-1"><a href="#ref-flexprefill" aria-label="Reference 7: FlexPrefill: A Context-Aware Sparse Attention Mechanism for Efficient Long-Sequence Inference">[7]</a></sup></p>
+<p><strong>Learned selection on an existing model.</strong> SeerAttention learns a block gate using attention-derived targets. This can make sparsity more data-dependent than a fixed mask, but the teacher computation and gate-training phase are part of the investment. The published 90% sparsity and 5.67× figure concern the specified long-context configuration and attention kernel comparison, not a universal whole-model speedup. <sup class="citation" id="cite-seerattention-1"><a href="#ref-seerattention" aria-label="Reference 8: SeerAttention: Learning Intrinsic SparseAttention in Your LLMs">[8]</a></sup></p>
+<p><strong>Native sparse training.</strong> NSA combines compressed global information, selected fine-grained blocks, and a local window. Its algorithm and backward kernels are designed together. A local path protects nearby information; compression supplies broader coverage; selection spends detailed attention on chosen blocks. These additional branches explain why the attended budget is larger than just <code>top-k blocks × block size</code>. <sup class="citation" id="cite-nsa-1"><a href="#ref-nsa" aria-label="Reference 9: Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse Attention">[9]</a></sup></p>
+<p>Several figures in NSA’s efficiency section use different measurement definitions:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Reported quantity</th>
+<th>Actual scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Up to 9.0× forward and 6.0× backward at 64K</td>
+<td>Triton attention-kernel comparisons against Triton FlashAttention-2, in the reported A100 setup</td>
+</tr>
+<tr>
+<td>11.6× at 64K in the decode memory table</td>
+<td><strong>Expected ratio from equivalent token-access volume</strong>: 65,536 / 5,632</td>
+</tr>
+<tr>
+<td>Better mean benchmark score in its model comparison</td>
+<td>A particular 27B-total / 3B-active MoE recipe and evaluation suite</td>
+</tr>
+</tbody>
+</table></div>
+<p>The 11.6× figure estimates token-access reduction, not measured throughput. Quality comparisons also need data and optimization budgets alongside parameter count.</p>
+<p>DeepSeek's DSA exposes another design point: a relatively cheap indexer chooses history positions for more expensive attention. MLA's compressed representation and DSA's sparse access solve different costs. MiniMax Sparse Attention also makes selection granularity and hardware execution central to the design. These reports disclose concrete mechanisms; closed-model architecture should not be inferred from a similar capability curve. <sup class="citation" id="cite-deepseek32-1"><a href="#ref-deepseek32" aria-label="Reference 10: DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models">[10]</a></sup> <sup class="citation" id="cite-minimax-sparse-1"><a href="#ref-minimax-sparse" aria-label="Reference 11: MiniMax Sparse Attention">[11]</a></sup></p>
+<h2 id="selector">When the selector becomes the expensive component</h2>
+<p>Once the main attention reads only a few blocks, the supposedly cheap path can dominate: scanning index keys, computing top-k, translating indices into pages, gathering scattered data, and synchronizing execution.</p>
+<p><em>Position-Skipped Distillation of Sparse-Attention Indexers</em> studies two of those costs. For training, it inserts gaps in position IDs on short sequences, using the same IDs for the frozen teacher and indexer. This exposes longer positional distances without actually processing a long document. For serving, it compresses index keys and uses an integer scan. <sup class="citation" id="cite-position-indexer-2026-1"><a href="#ref-position-indexer-2026" aria-label="Reference 12: Position-Skipped Distillation of Sparse-Attention Indexers: Train Short, Serve Long">[12]</a></sup></p>
+<p>The serving integration <strong>slows single-stream decoding</strong> and provides gains at sufficiently long contexts with multiple streams. Short-sequence positional training also leaves model-dependent gaps on long-context multi-value retrieval. Both the serving curve and the retrieval results constrain the useful operating range.</p>
+<p>IndexerStage then makes the storage-versus-bandwidth trade explicit. Its DeepSeek-V3.2 prototype externalizes indexer state and stages layers through shared buffers. The evaluated system uses <strong>16 model-serving H800s plus 16 backing H800s</strong>. Its static decode-TPS comparisons exclude prefill; its matched backing-path experiment separates indexer streaming from changing latent-KV placement. <sup class="citation" id="cite-indexerstage-2026-1"><a href="#ref-indexerstage-2026" aria-label="Reference 13: IndexerStage: Staging Indexer-K across Memory Tiers for Sparse-Attention LLM Serving">[13]</a></sup></p>
+<p>Backing GPUs belong in the same fleet-cost calculation. Freeing memory on a model-serving GPU helps only if the pages arrive in time, so admission control needs a bandwidth check as well as a storage check. Otherwise the design can fit more requests than it can advance.</p>
+<h2 id="linear">State size and information retention in linear attention</h2>
+<p>Kimi Linear combines Kimi Delta Attention with MLA. Its published architecture interleaves three KDA layers with one MLA layer. The recurrent layers maintain finite matrix state; the global layers retain an explicit access path to history. This hybrid changes both the information bottleneck and the memory curve. <sup class="citation" id="cite-kimi-linear-1"><a href="#ref-kimi-linear" aria-label="Reference 14: Kimi Linear: An Expressive, Efficient Attention Architecture">[14]</a></sup></p>
+<p>The report describes up to 75% KV reduction and large decode gains at very long context. Its batch-one comparison in Section 5.6 uses the 48B architecture setting with matching layer/head counts; shorter contexts show much smaller differences. These curves should not be merged with larger-batch capacity claims or read as a production p99 SLO guarantee.</p>
+<p>A finite state can be excellent at carrying forward useful summaries and still fail when a later query requests an overwritten exception. Hybrid full-attention layers offer a recovery path but preserve some context-dependent cost. “Linear attention” also hides substantial constants: state dimensions, chunk size, precision, backward formulation, and kernel implementation.</p>
+<p>The task determines whether bounded state is suitable. A stream with compressible sufficient statistics is a plausible candidate. An agent that must revisit an arbitrary old tool result and apply a later correction asks much more of the retention policy.</p>
+<h2 id="distributed">Sparse communication under context parallelism</h2>
+<p>Suppose each GPU computes only a sparse set of pairs but the context-parallel implementation still circulates the full KV sequence. Local FLOPs fall while network traffic barely moves. Conversely, aggressively routing only needed blocks can create many tiny transfers, planning overhead, and load imbalance.</p>
+<p>DexAttention co-designs mask-aware assignment, coarse scheduling, and a persistent executor. Its reported <strong>1.39× geometric-mean end-to-end training speedup</strong> covers 11 configurations on a <strong>four-node, 16-RTX-A5000</strong> testbed against the fastest applicable baselines. Its larger dynamic-video results are a different workload. The paper includes planning overhead and observes that query redistribution can outweigh saved KV traffic for scattered selections. <sup class="citation" id="cite-dexattention-2026-1"><a href="#ref-dexattention-2026" aria-label="Reference 15: DexAttention: Distributed Sparse Attention through Rapid Online Planning and Persistent GPU Execution">[15]</a></sup></p>
+<p>This comparison includes planning and redistribution costs. The reported multiplier belongs to the tested workloads; deployment on another topology requires repeating that accounting.</p>
+<p>An optimistic roofline-style bound is:</p>
+<div class="math-block">T\gtrsim\max\!\left(
+\frac{F}{P_{\mathrm{achieved}}},
+\frac{B_{\mathrm{HBM}}}{\mathrm{BW}_{\mathrm{HBM}}},
+\frac{B_{\mathrm{network}}}{\mathrm{BW}_{\mathrm{network}}}
+\right).</div>
+
+<p>Dependencies, launches, synchronization, and imperfect overlap can make the actual time larger. Reducing a term that was not on the critical path may produce almost no latency benefit.</p>
+<h2 id="amdahl">Estimating end-to-end speedup with Amdahl’s law</h2>
+<p>Let <code>a</code> be attention's share of baseline latency, <code>s</code> its measured acceleration, and <code>h</code> newly introduced overhead expressed as a fraction of baseline total time. Under an additive, otherwise unchanged workload:</p>
+<div class="math-block">\mathrm{Speedup}=\frac{1}{(1-a)+a/s+h}.</div>
+
+<section class="experiment" data-demo="attention-cost" aria-labelledby="attention-cost-title">
+<span class="evidence-label">Amdahl with overhead</span>
+<h3 id="attention-cost-title">An 8× kernel gain can become 1.37× overall.</h3>
+<p class="experiment-intro">Normalize baseline time to one. Only its attention portion accelerates; selection and movement add new work.</p>
+<div class="experiment-controls"><label><span>Attention share of baseline time<output data-value="share">40%</output></span><input aria-label="Attention share of baseline time" name="share" type="range" min="0" max="100" step="5" value="40"></label><label><span>Attention kernel speedup<output data-value="kernel">8×</output></span><input aria-label="Attention kernel speedup" name="kernel" type="range" min="1" max="32" step="1" value="8"></label><label><span>New overhead / baseline total time<output data-value="overhead">8%</output></span><input aria-label="New overhead / baseline total time" name="overhead" type="range" min="0" max="50" step="1" value="8"></label></div>
+<div class="metric-grid " role="status" aria-live="polite"><div><strong data-result="time">0.730×</strong><span>New total time / baseline</span></div><div><strong data-result="speed">1.37×</strong><span>End-to-end speedup in this toy</span></div><div><strong data-result="saving">27.0%</strong><span>Time reduction; negative means slower</span></div></div>
+<p class="experiment-explanation" data-result="detail">0.60 unchanged + 0.05 attention + 0.08 new overhead = 0.73 total time.</p>
+<p class="experiment-footnote">Assumes additive phase times, fixed batch, other work, and task quality. Does not predict queueing or capacity gained by admitting a larger batch.</p>
+</section>
+
+<p>At <code>a = 0.4</code>, <code>s = 8</code>, and <code>h = 0.08</code>, total time becomes <strong>0.73×</strong>, giving <strong>1.37×</strong> speedup. At <code>a = 0.8</code> with the same other assumptions, it becomes <strong>0.38×</strong>, or <strong>2.63×</strong>. With only 10% attention share and 12% new overhead, the change is a slowdown.</p>
+<p>This model gives an initial estimate with batch, other work, and quality held fixed. If recovered memory permits a larger batch, the operating point changes; near saturation, queueing changes nonlinearly too. Service capacity then needs to be measured at the new operating point.</p>
+<p>The same caution applies to combinations. Sparse attention, quantization, speculative decoding, and loops alter one another's bottlenecks. Multiplying four independently reported speedups is not a cost model.</p>
+<h2 id="practice">Selecting and evaluating a sparse design</h2>
+<ol>
+<li><strong>Name the target phase.</strong> Pretraining forward/backward, long-context adaptation, prefill, decode, and RL rollout have different profiles.</li>
+<li><strong>Profile the baseline.</strong> Separate projections/MLP, attention, selection, HBM reads, network, and scheduler time. Record context and batch distributions, not just their means.</li>
+<li><strong>Measure state memory.</strong> Include all KV, indexer entries, recurrent state, metadata, temporary gather buffers, replicas, and any backing devices.</li>
+<li><strong>Test information retention.</strong> Evaluate multi-hop retrieval, multiple values per key, repeated corrections, distractors, and tasks requiring dispersed evidence. Perplexity and a single-needle test are insufficient by themselves.</li>
+<li><strong>Match the comparison.</strong> For training, report matched-data and matched-compute results separately. For serving, hold hardware and quality fixed, then report TTFT, tail TPOT, and sustainable SLO-compliant request rate.</li>
+<li><strong>Account for the transition.</strong> Gate distillation, long-context adaptation, kernel engineering, and recurring cache transfer can change whether a saving pays back.</li>
+</ol>
+<p>Sparse designs have more room to help when history access dominates and selection maps to regular hardware work. Short contexts and expensive index scans favor retaining a strong dense baseline. Evaluation also needs tasks that expose systematic omissions by the selector.</p>
+<p>The <a href="gpu-budget.html">GPU allocation model</a> takes the <strong>measured complete service gain</strong> as input: translate additional serving capacity into devices that can actually be released, then use those devices and the training deadline to price the next run.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-flashattention"><a class="ref-title" href="https://arxiv.org/html/2205.14135">FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness</a> · 2022 <a class="ref-back" href="#cite-flashattention-1" aria-label="Back to citation 1.1">↩</a></li><li id="ref-flashattention3"><a class="ref-title" href="https://tridao.me/blog/2024/flash3/">FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision</a> · 2024 <a class="ref-back" href="#cite-flashattention3-1" aria-label="Back to citation 2.1">↩</a></li><li id="ref-gqa"><a class="ref-title" href="https://arxiv.org/pdf/2305.13245">GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints</a> · 2023 <a class="ref-back" href="#cite-gqa-1" aria-label="Back to citation 3.1">↩</a></li><li id="ref-deepseek-v2"><a class="ref-title" href="https://arxiv.org/html/2405.04434v5">DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model</a> · 2024 <a class="ref-back" href="#cite-deepseek-v2-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-pagedattention"><a class="ref-title" href="https://arxiv.org/pdf/2309.06180v1">Efficient Memory Management for Large Language Model Serving with PagedAttention</a> · 2023 <a class="ref-back" href="#cite-pagedattention-1" aria-label="Back to citation 5.1">↩</a></li><li id="ref-minference"><a class="ref-title" href="https://arxiv.org/html/2407.02490v1">MInference 1.0: Accelerating Pre-filling for Long-Context LLMs via Dynamic Sparse Attention</a> · 2024 <a class="ref-back" href="#cite-minference-1" aria-label="Back to citation 6.1">↩</a></li><li id="ref-flexprefill"><a class="ref-title" href="https://arxiv.org/html/2502.20766v1">FlexPrefill: A Context-Aware Sparse Attention Mechanism for Efficient Long-Sequence Inference</a> · 2025 <a class="ref-back" href="#cite-flexprefill-1" aria-label="Back to citation 7.1">↩</a></li><li id="ref-seerattention"><a class="ref-title" href="https://arxiv.org/html/2410.13276v2">SeerAttention: Learning Intrinsic SparseAttention in Your LLMs</a> · 2024 <a class="ref-back" href="#cite-seerattention-1" aria-label="Back to citation 8.1">↩</a></li><li id="ref-nsa"><a class="ref-title" href="https://arxiv.org/html/2502.11089v2">Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse Attention</a> · 2025 <a class="ref-back" href="#cite-nsa-1" aria-label="Back to citation 9.1">↩</a></li><li id="ref-deepseek32"><a class="ref-title" href="https://arxiv.org/html/2512.02556v1">DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models</a> · 2025 <a class="ref-back" href="#cite-deepseek32-1" aria-label="Back to citation 10.1">↩</a></li><li id="ref-minimax-sparse"><a class="ref-title" href="https://arxiv.org/html/2606.13392v1">MiniMax Sparse Attention</a> · 2026 <a class="ref-back" href="#cite-minimax-sparse-1" aria-label="Back to citation 11.1">↩</a></li><li id="ref-position-indexer-2026"><a class="ref-title" href="https://arxiv.org/pdf/2611.29664v1">Position-Skipped Distillation of Sparse-Attention Indexers: Train Short, Serve Long</a> · 2026 <a class="ref-back" href="#cite-position-indexer-2026-1" aria-label="Back to citation 12.1">↩</a></li><li id="ref-indexerstage-2026"><a class="ref-title" href="https://arxiv.org/html/2611.28625v1">IndexerStage: Staging Indexer-K across Memory Tiers for Sparse-Attention LLM Serving</a> · 2026 <a class="ref-back" href="#cite-indexerstage-2026-1" aria-label="Back to citation 13.1">↩</a></li><li id="ref-kimi-linear"><a class="ref-title" href="https://arxiv.org/html/2510.26692v2">Kimi Linear: An Expressive, Efficient Attention Architecture</a> · 2025 <a class="ref-back" href="#cite-kimi-linear-1" aria-label="Back to citation 14.1">↩</a></li><li id="ref-dexattention-2026"><a class="ref-title" href="https://arxiv.org/pdf/2611.23512v1">DexAttention: Distributed Sparse Attention through Rapid Online Planning and Persistent GPU Execution</a> · 2026 <a class="ref-back" href="#cite-dexattention-2026-1" aria-label="Back to citation 15.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="latent-reasoning.html"><small>Previous post</small>Latent Reasoning: Supervision, Recurrent Updates, and Inference Cost</a><a href="gpu-budget.html"><small>Next post</small>GPU Fleet Allocation: Serving Capacity and Trainable Model Size</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>

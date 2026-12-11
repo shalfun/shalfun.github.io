@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Harnesses: State, Recovery, and Evaluation · Shalfun</title><meta name="description" content="Task state, versioned evidence, and recovery after interrupted agent runs, with controlled experiments for separating model and harness effects."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/agent-harness.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/agent-harness.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/agent-harness.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/agent-harness.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="Agent Harnesses: State, Recovery, and Evaluation"><meta property="og:description" content="Task state, versioned evidence, and recovery after interrupted agent runs, with controlled experiments for separating model and harness effects."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/agent-harness.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/agent-harness.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Agent Harnesses: State, Recovery, and Evaluation", "description": "Task state, versioned evidence, and recovery after interrupted agent runs, with controlled experiments for separating model and harness effects.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/agent-harness.html", "image": "https://shalfun.github.io/blog/assets/covers/agent-harness.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="agent-harness.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="agent-harness.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>Agent Harnesses: State, Recovery, and Evaluation</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Anthropic’s long-running harness article">Topic date <time class="article-date" datetime="2026-03-24">2026.03.24</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#system">Effects of the model, tools, and runtime environment</a></li>
+<li><a href="#contract">Keep task requirements separate from the execution plan</a></li>
+<li><a href="#evidence">Evidence should name the artifact it checked</a></li>
+<li><a href="#retry">A timeout is not a terminal task state</a></li>
+<li><a href="#checkpoint">What to save in a checkpoint</a></li>
+<li><a href="#delegation">Multi-agent delegation and context management</a></li>
+<li><a href="#counterevidence">Comparing model and harness contributions separately</a></li>
+<li><a href="#faults">Evaluating recovery with fault injection</a></li>
+<li><a href="#prediction">When the extra state machinery earns its cost</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#system">Effects of the model, tools, and runtime environment</a></li>
+<li><a href="#contract">Keep task requirements separate from the execution plan</a></li>
+<li><a href="#evidence">Evidence should name the artifact it checked</a></li>
+<li><a href="#retry">A timeout is not a terminal task state</a></li>
+<li><a href="#checkpoint">What to save in a checkpoint</a></li>
+<li><a href="#delegation">Multi-agent delegation and context management</a></li>
+<li><a href="#counterevidence">Comparing model and harness contributions separately</a></li>
+<li><a href="#faults">Evaluating recovery with fault injection</a></li>
+<li><a href="#prediction">When the extra state machinery earns its cost</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/agent-harness.svg" alt="An execution loop moves from a task contract through an artifact and versioned evidence to a recoverable checkpoint." width="800" height="420"></figure>
+<p>Resuming an interrupted agent run requires three pieces of state: the remaining task, the current artifact, and the checks that still apply. A conversation log may contain all three, but recovering them from the log is a separate, fallible operation.</p>
+<p>The harness maintains this state around the model’s action loop. As files change, tools fail, and context is compressed, it has to track which work remains valid and where execution can resume.</p>
+<h2 id="system">Effects of the model, tools, and runtime environment</h2>
+<p>Raschka's overview separates the model, control loop, tools, repository context, and continuity mechanisms. This is a helpful decomposition because “the agent failed” is otherwise too vague to diagnose. A model may misunderstand a tool, a tool may return malformed output, or the harness may silently drop the observation. Those are different interventions. <sup class="citation" id="cite-raschka-harness-2026-1"><a href="#ref-raschka-harness-2026" aria-label="Reference 1: Components of A Coding Agent - by Sebastian Raschka, PhD">[1]</a></sup></p>
+<p>The same prompt and model can behave differently when one system provides accurate file state and another provides stale excerpts. Yet that does not imply that an arbitrary harness can make arbitrary models interchangeable. Interface design can expose a capability; it cannot assume the capability exists.</p>
+<p>An agent run can be described by a tuple: model and settings, task contract, tools and permissions, context policy, execution environment, budget, and evaluator. Changing any component changes the experiment. Product comparisons usually change several at once.</p>
+<h2 id="contract">Keep task requirements separate from the execution plan</h2>
+<p>The task contract is a compact record of what must be delivered and which constraints matter. It is distinct from the agent's current implementation plan.</p>
+<p>Suppose the task is to add caching to an API while preserving its response semantics. Replacing the request path may be a sensible plan. Returning a fast response with different pagination, stale permission checks, or changed error codes still fails the task. The speedup does not erase those constraints.</p>
+<p>A useful contract records the required additions, preservation constraints, acceptable side effects, and concrete completion evidence. The plan can change when new information arrives; the contract changes only through an attributable task update. A tool result can reveal a constraint or a fact, but should not impersonate a new user instruction.</p>
+<p>For this example, a compact contract is sufficient: supported requests return equivalent results, authorization remains effective, invalidation follows the declared policy, and the latency comparison names the workload. These conditions identify failures that a latency-only evaluation would miss.</p>
+<p>Anthropic's long-running app work describes decomposition and structured handoffs between planning, generation, and evaluation. It also discusses the cost of resets and the weakness of uncalibrated self-evaluation on subjective design. Task state and check results need to be carried correctly across sessions. <sup class="citation" id="cite-anthropic-harness-2026-1"><a href="#ref-anthropic-harness-2026" aria-label="Reference 2: Harness design for long-running apps \ Anthropic">[2]</a></sup></p>
+<h2 id="evidence">Evidence should name the artifact it checked</h2>
+<p>Here is a common failure sequence: tests pass, the agent makes one last edit, and the final response says “tests passed.” The sentence is historically true. It may no longer support the delivered artifact.</p>
+<p>Evidence can be stored as <code>(artifact version, environment, check, result, time)</code> and invalidated when a relevant dependency changes. This lets the next process distinguish a supported claim from something that used to be true. It also avoids rerunning unrelated checks merely because a file changed.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Event</th>
+<th>Artifact state</th>
+<th>What may be claimed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Build passes on version A</td>
+<td>A checked</td>
+<td>A built in that environment</td>
+</tr>
+<tr>
+<td>Version B changes an article title</td>
+<td>B differs from A</td>
+<td>Unrelated results may remain relevant; affected links need checking</td>
+</tr>
+<tr>
+<td>Version C changes navigation logic</td>
+<td>C differs from checked versions</td>
+<td>Old navigation results do not establish C's behavior</td>
+</tr>
+<tr>
+<td>A process exits without a result record</td>
+<td>Outcome unknown</td>
+<td>Neither success nor failure has been established</td>
+</tr>
+</tbody>
+</table></div>
+<p>Which checks need rerunning depends on the dependencies affected by the change. If a change cannot affect a numerical kernel, repeating a costly kernel test adds little. If it changes the identifier a language switch depends on, a cheap browser check is directly relevant.</p>
+<p>The security version is sharper: evidence that authorizes a protected action must bind to the resource and constraints involved. Recent work on obligation-preserving recovery shows why an earlier check may no longer authorize the new operation after a workflow changes. <sup class="citation" id="cite-recovery-security-2026-1"><a href="#ref-recovery-security-2026" aria-label="Reference 3: The Detour Is the Danger: Preserving Security During LLM Agent Recovery">[3]</a></sup></p>
+<h2 id="retry">A timeout is not a terminal task state</h2>
+<p>A request times out. There are at least three possibilities: the operation never started, it is still running, or it completed and the response was lost. Retrying all three in the same way is a reliability bug.</p>
+<p>For a read, a duplicate call may only waste time. For an operation with side effects, a duplicate can change the result. Useful tools expose operation identifiers, status queries, and idempotency where appropriate. The harness should distinguish “failed,” “pending,” and “unknown outcome” instead of forcing every observation into success or failure.</p>
+<p>Consider a toy job that generates a report. The first request returns an operation ID, then the connection drops. The next step should query that operation. Starting another job may duplicate expensive work; assuming completion may deliver nothing. If the process is unrecoverable, the harness needs enough saved inputs and output provenance to restart deliberately.</p>
+<p>Retries also need a budget and a reason. A transient service error may justify a retry; repeating the same malformed arguments does not. A bounded retry policy can escalate to another implementation, preserve partial progress, or report the specific missing precondition. “Keep going” is not a substitute for classifying the failure.</p>
+<h2 id="checkpoint">What to save in a checkpoint</h2>
+<p>A useful checkpoint answers: what is the task, which artifacts are authoritative, what has been verified, what is still uncertain, what is currently running, and what is the next action with a plausible chance of progress?</p>
+<p>It should not merely retell the conversation. A readable summary can still omit the file path, active job ID, or reason a proposed change was rejected. Conversely, copying the entire log can bury the few facts the next execution needs.</p>
+<p>Cursor's account of harness iteration provides a useful warning against equating a more expensive context mechanism with a better result. In one reported experiment, using a more expensive summarization model produced negligible quality gains at a cost they did not consider worthwhile. The same article separates offline evaluations from online signals such as retained code, while acknowledging these are proxies for usefulness. <sup class="citation" id="cite-cursor-harness-2026-1"><a href="#ref-cursor-harness-2026" aria-label="Reference 4: Continually improving our agent harness · Cursor">[4]</a></sup></p>
+<p>A checkpoint can be evaluated through <strong>resumption performance</strong>: interrupt at a random point, then check whether the next process uses the right version, retains the constraints, and avoids repeating completed work. Summary fluency is only useful insofar as it supports those outcomes.</p>
+<h2 id="delegation">Multi-agent delegation and context management</h2>
+<p>Delegation can shorten the critical path and reduce the context each worker needs. A worker solving one bounded problem does not need every low-level detail from every other branch. A coordinator can retain decisions and interfaces without carrying every intermediate trace.</p>
+<p>Cursor's swarm report argues for this division and documents the costs: conflicting design assumptions, shared-file contention, merge problems, and growing coordination machinery. Its model comparisons also have prompt-tuning limitations. It is an engineering case study, not a universal law that more workers yield more progress. <sup class="citation" id="cite-cursor-swarm-2026-1"><a href="#ref-cursor-swarm-2026" aria-label="Reference 5: Agent swarms and the new model economics · Cursor">[5]</a></sup></p>
+<p>A delegated task’s result should identify the examined inputs, changed artifacts, check results, and remaining uncertainty. A reply saying “looks good” saves context but leaves the coordinator to reconstruct the evidence. Integration and the final task contract still belong to that coordinator.</p>
+<p>Delegent explores another division: a frontier model remains responsible while smaller local models do focused legwork. Its reported savings concern frontier-model usage. Local hardware, energy, latency, and integration effort do not disappear because they are outside that billing line. <sup class="citation" id="cite-delegent-2026-1"><a href="#ref-delegent-2026" aria-label="Reference 6: Delegent: A Multi-Agent HarnessThat Reduces Cost without Sacrificing Performance">[6]</a></sup></p>
+<p>The total cost can be divided into:</p>
+<div class="math-block">C_{\text{total}}=C_{\text{lead}}+C_{\text{workers}}+C_{\text{coordination}}+C_{\text{rework}}+C_{\text{infrastructure}}.</div>
+
+<p>Delegation helps when the saved expensive work exceeds the added terms at comparable delivered quality. It can lose on tightly coupled tasks where every worker needs the same context and every change invalidates another worker's assumptions.</p>
+<h2 id="counterevidence">Comparing model and harness contributions separately</h2>
+<p>The slogan is stronger than the evidence. ShellBench's November study compares 12 models, five harnesses, and three reasoning settings on a 100-task suite. Its aggregate analysis finds that model choice explains more performance variation than harness choice, while individual model–harness interactions still matter. Only a subset of tasks is designated for public release, which limits independent inspection of the full suite. <sup class="citation" id="cite-shellbench-2026-1"><a href="#ref-shellbench-2026" aria-label="Reference 7: ShellBench: What Matters More for AI Agents, Models, or Harness for Everyday Tasks">[7]</a></sup></p>
+<p>That does not contradict a successful harness intervention. A carefully matched tool interface might substantially help one model while the average difference among mature harnesses remains small. Conversely, a weak model may remain weak under every tested wrapper.</p>
+<p>A crossed evaluation can separate the effects: run each model with each harness on the same tasks, match budgets and tool access, and record which prompts or components were tuned for each model. The interactions matter alongside the averages. Changing both pieces at once leaves the attribution unresolved.</p>
+<p>Operating conditions need equal attention. Anthropic's infrastructure study changes resource headroom while holding model, harness, and tasks fixed. It finds changes in both infrastructure failures and which strategies can succeed. The reported effect size depends on the benchmark and resource range; it is not a universal correction factor for agent scores. <sup class="citation" id="cite-infra-evals-2026-1"><a href="#ref-infra-evals-2026" aria-label="Reference 8: Infrastructure noise in agentic coding evals \ Anthropic">[8]</a></sup></p>
+<p>A small loop with well-specified tools provides a useful baseline. Planners, reviewers, and memory services each add state that must remain consistent. Their value can be measured against the particular failures they are intended to address.</p>
+<h2 id="faults">Evaluating recovery with fault injection</h2>
+<p>Recovery evaluation needs controlled interruptions that resemble the intended deployment. A clean benchmark measures ordinary execution; it provides little evidence about how much valid work survives a failure.</p>
+<p>Inject a tool timeout, truncate an observation, restart after an artifact write, invalidate a cached file, or interrupt just after a test passes. The fault should be logged by the evaluator so that a model's response can be attributed to a known event. Start with faults that reflect the intended deployment rather than an arbitrary pile of adversarial surprises.</p>
+<p>Measure completed tasks with valid evidence, duplicated side effects, lost work, time to resume, and additional compute. Also inspect whether the agent preserves scope during recovery. Finishing faster by dropping a required check is not a successful repair.</p>
+<p>A useful dashboard separates model reasoning errors, invalid arguments, tool transport failures, environment limits, stale state, and evaluator uncertainty. These categories can interact, but collapsing them into “agent failure” hides the component that needs work.</p>
+<h2 id="prediction">When the extra state machinery earns its cost</h2>
+<p>One hypothesis is that explicit state and evidence management become more useful as a task crosses more tool calls and context boundaries. Short clean tasks may show little benefit. An interrupted run is the stronger test because it asks another process to use what the first one left behind.</p>
+<p>Compare a baseline loop against a harness with versioned evidence, resumable operations, and structured checkpoints. Hold the model and allowed actions fixed. Evaluate short and long tasks, both clean and interrupted. Include the extra bookkeeping cost and any regressions on simple work.</p>
+<p>If the stronger state machinery does not improve completion under those conditions, or costs more than the failures it prevents, use the simpler system. If it helps only when human operators repair the checkpoint, the recovery claim is incomplete.</p>
+<p>A successful recovery preserves the connection between the delivered result, valid checks, and the original constraints. Completion rate, recovery latency, and bookkeeping cost provide concrete criteria for comparing harness designs.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-raschka-harness-2026"><a class="ref-title" href="https://magazine.sebastianraschka.com/p/components-of-a-coding-agent">Components of A Coding Agent - by Sebastian Raschka, PhD</a> · 2026 <a class="ref-back" href="#cite-raschka-harness-2026-1" aria-label="Back to citation 1.1">↩</a></li><li id="ref-anthropic-harness-2026"><a class="ref-title" href="https://www.anthropic.com/research/harness-design-long-running-apps">Harness design for long-running apps \ Anthropic</a> · 2026 <a class="ref-back" href="#cite-anthropic-harness-2026-1" aria-label="Back to citation 2.1">↩</a></li><li id="ref-recovery-security-2026"><a class="ref-title" href="https://arxiv.org/html/2611.33605v1">The Detour Is the Danger: Preserving Security During LLM Agent Recovery</a> · 2026 <a class="ref-back" href="#cite-recovery-security-2026-1" aria-label="Back to citation 3.1">↩</a></li><li id="ref-cursor-harness-2026"><a class="ref-title" href="https://cursor.com/blog/continually-improving-agent-harness">Continually improving our agent harness · Cursor</a> · 2026 <a class="ref-back" href="#cite-cursor-harness-2026-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-cursor-swarm-2026"><a class="ref-title" href="https://cursor.com/blog/agent-swarm-model-economics">Agent swarms and the new model economics · Cursor</a> · 2026 <a class="ref-back" href="#cite-cursor-swarm-2026-1" aria-label="Back to citation 5.1">↩</a></li><li id="ref-delegent-2026"><a class="ref-title" href="https://arxiv.org/html/2611.33098v1">Delegent: A Multi-Agent HarnessThat Reduces Cost without Sacrificing Performance</a> · 2026 <a class="ref-back" href="#cite-delegent-2026-1" aria-label="Back to citation 6.1">↩</a></li><li id="ref-shellbench-2026"><a class="ref-title" href="https://arxiv.org/html/2611.32946v1">ShellBench: What Matters More for AI Agents, Models, or Harness for Everyday Tasks</a> · 2026 <a class="ref-back" href="#cite-shellbench-2026-1" aria-label="Back to citation 7.1">↩</a></li><li id="ref-infra-evals-2026"><a class="ref-title" href="https://www.anthropic.com/research/infrastructure-noise">Infrastructure noise in agentic coding evals \ Anthropic</a> · 2026 <a class="ref-back" href="#cite-infra-evals-2026-1" aria-label="Back to citation 8.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="agent-security.html"><small>Previous post</small>Agent Security: Authorization, Compaction, and Recovery</a><a href="evaluation-and-reward.html"><small>Next post</small>Evaluation and Reward Hacking</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>

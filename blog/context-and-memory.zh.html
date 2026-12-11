@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>长上下文与 Agent 记忆 · Shalfun</title><meta name="description" content="长上下文能放下更多信息，Agent 记忆还需要处理修正、过期和删除。结合 KV 成本、记忆分层和评测方法讨论这些问题。"><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/context-and-memory.zh.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/context-and-memory.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/context-and-memory.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/context-and-memory.html"><meta property="og:locale" content="zh_CN"><meta property="og:title" content="长上下文与 Agent 记忆"><meta property="og:description" content="长上下文能放下更多信息，Agent 记忆还需要处理修正、过期和删除。结合 KV 成本、记忆分层和评测方法讨论这些问题。"><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/context-and-memory.zh.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/context-and-memory.zh.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.zh.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "长上下文与 Agent 记忆", "description": "长上下文能放下更多信息，Agent 记忆还需要处理修正、过期和删除。结合 KV 成本、记忆分层和评测方法讨论这些问题。", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "zh-CN", "mainEntityOfPage": "https://shalfun.github.io/blog/context-and-memory.zh.html", "image": "https://shalfun.github.io/blog/assets/covers/context-and-memory.zh.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">跳到正文</a>
+<nav class="navbar" aria-label="主导航"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog-zh" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog-zh">← Blog</a><nav class="language-switch" aria-label="阅读语言"><a href="context-and-memory.html" lang="en" hreflang="en">EN</a><a href="context-and-memory.zh.html" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a></nav></div>
+<header class="article-header"><h1>长上下文与 Agent 记忆</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Letta Agent Memory 分析">主题日期 <time class="article-date" datetime="2026-04-03">2026.04.03</time></span><span class="article-updated">更新 <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="目录"><p>目录</p><div class="toc">
+<ul>
+<li><a href="#three-capabilities">容量、检索与使用</a></li>
+<li><a href="#attention-evolution">KV 存储与历史访问的成本</a></li>
+<li><a href="#memory-policy">Agent 记忆的分层与更新</a></li>
+<li><a href="#versioned-state">记住一次修正</a></li>
+<li><a href="#decision-preserving-compression">摘要要保留约束和更新关系</a></li>
+<li><a href="#frontier-memory">持久 agent 让记忆变得可检验</a></li>
+<li><a href="#offline-memory">记忆把计算搬到了另一个时间点</a></li>
+<li><a href="#memory-deletion">删除记忆时还要处理摘要、索引和缓存</a></li>
+<li><a href="#memory-evaluation">用反事实检验记忆是否有用</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">回到顶部 ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>目录</summary><div class="toc">
+<ul>
+<li><a href="#three-capabilities">容量、检索与使用</a></li>
+<li><a href="#attention-evolution">KV 存储与历史访问的成本</a></li>
+<li><a href="#memory-policy">Agent 记忆的分层与更新</a></li>
+<li><a href="#versioned-state">记住一次修正</a></li>
+<li><a href="#decision-preserving-compression">摘要要保留约束和更新关系</a></li>
+<li><a href="#frontier-memory">持久 agent 让记忆变得可检验</a></li>
+<li><a href="#offline-memory">记忆把计算搬到了另一个时间点</a></li>
+<li><a href="#memory-deletion">删除记忆时还要处理摘要、索引和缓存</a></li>
+<li><a href="#memory-evaluation">用反事实检验记忆是否有用</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/context-and-memory.zh.svg" alt="长上下文窗口连接当前工作状态与外部记忆，后者保留来源、版本与检索信息。" width="800" height="420"></figure>
+<p>09:00，用户把项目预算设为 10 万；10:30，明确修改为 6 万，替代旧额度；11:00，工具返回一个 8 万的报价。用户问：方案是否在预算内？</p>
+<p>即使三个数字都在 context 里，模型也得分清<strong>当前预算是多少</strong>。6 万替代了 10 万；8 万只是报价，不能用来修改预算。记忆里需要保留这条更新关系。</p>
+<h2 id="three-capabilities">容量、检索与使用</h2>
+<p>评估长上下文能力时，通常需要分开看三件事：</p>
+<ol>
+<li><strong>容量：</strong>实现能接受这么长的序列。</li>
+<li><strong>检索：</strong>模型能从里面找到相关条目。</li>
+<li><strong>使用：</strong>模型能组合证据、确认状态，并做出正确决策。</li>
+</ol>
+<p>Lost in the Middle 展示了被研究模型使用证据时的位置敏感性；RULER 则通过多目标检索、追踪与聚合，把评测从单针问题扩展出去。这些研究不证明每个当代模型都具有相同失败曲线，而是说明为什么标称长度与有效使用必须分开评估。<sup class="citation" id="cite-lost-middle-1"><a href="#ref-lost-middle" aria-label="参考文献 1: Lost in the Middle: How Language Models Use Long Contexts">[1]</a></sup> <sup class="citation" id="cite-ruler-1"><a href="#ref-ruler" aria-label="参考文献 2: RULER: What’s the Real Context Size of Your Long-Context Language Models?">[2]</a></sup></p>
+<p>预算例子已经比找回单个事实多了一步。再加入四个相关事实和第二次修正，差距就更明显。改变这些操作，测的是状态使用；增加上下文填充，测的是容量。两者对应不同性质。</p>
+<h2 id="attention-evolution">KV 存储与历史访问的成本</h2>
+<p>传统 KV cache 的近似存储成本为：</p>
+<div class="math-block">M_{\mathrm{KV}}\approx 2LBSH_{\mathrm{KV}}d_hb.</div>
+
+<p><code>L</code> 为层数，<code>B</code> 为 batch，<code>S</code> 为缓存序列长度，<code>Hkv</code> 为 KV 头数，<code>dh</code> 为头维度，<code>b</code> 为每元素字节数；因子 2 对应 key 与 value。估算未包括元数据、分配器开销与临时缓冲；压缩或混合架构需要另算。</p>
+<p>取 32 层、单序列、128,000 token、8 个 KV 头、头维度 128、每元素两字节，缓存就约为<strong>十进制 16.8 GB</strong>。这还只是缓存本身。多个长请求并发会继续成倍增加成本，尚未算模型权重。</p>
+<p>降低长上下文成本有几条常见路线，各自优化的部分不同：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>方向</th>
+<th>机制</th>
+<th>减少什么资源</th>
+<th>要检查的信息取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>KV 头共享 / latent KV</td>
+<td>共享头或保存压缩 latent</td>
+<td>每 token 缓存</td>
+<td>能重建多少头特有信息</td>
+</tr>
+<tr>
+<td>局部 + 全局注意力</td>
+<td>保留局部读取与周期性全局读取</td>
+<td>部分注意力计算或历史存储</td>
+<td>哪些长距离依赖能抵达全局层</td>
+</tr>
+<tr>
+<td>递归 / 线性注意力</td>
+<td>用有界状态代替所有 KV</td>
+<td>随序列增长的状态</td>
+<td>固定状态丢失或覆盖什么</td>
+</tr>
+<tr>
+<td>稀疏选择</td>
+<td>选择部分过去 token 或块</td>
+<td>遍历全部历史的昂贵注意力</td>
+<td>选择器是否漏掉决定性证据</td>
+</tr>
+<tr>
+<td>分层压缩</td>
+<td>更强地压缩远处历史</td>
+<td>缓存与远程注意力成本</td>
+<td>细粒度信息是否仍可恢复</td>
+</tr>
+</tbody>
+</table></div>
+<p>DeepSeek-V2 的 MLA 直接针对 KV 存储；DeepSeek-V3 在这条基础上结合 MoE、路由改进与 MTP。MoE 改变逐 token 激活参数，MLA 改变注意力状态，二者不互相替代。DeepSeek-V3.2 引入稀疏注意力，GLM-5 也采用 DSA。<sup class="citation" id="cite-deepseek-v2-1"><a href="#ref-deepseek-v2" aria-label="参考文献 3: DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model">[3]</a></sup> <sup class="citation" id="cite-deepseek-v3-1"><a href="#ref-deepseek-v3" aria-label="参考文献 4: DeepSeek-V3 Technical Report">[4]</a></sup> <sup class="citation" id="cite-deepseek32-1"><a href="#ref-deepseek32" aria-label="参考文献 5: DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models">[5]</a></sup> <sup class="citation" id="cite-glm5-1"><a href="#ref-glm5" aria-label="参考文献 6: GLM-5: from Vibe Coding to Agentic Engineering">[6]</a></sup></p>
+<p>DeepSeek-V4 描述压缩稀疏注意力与更强压缩的注意力，并保留局部细节读取。MiniMax-01 和 M1 将高效递归式注意力与完整注意力组件混合；MiniMax Sparse Attention 强调分块选择与内核协同。Kimi K3 反复使用三个 KDA 层加一个 gated MLA 层，并追加末尾全局层。这些设计在减少状态存储的同时，保留了不同程度的历史访问能力。<sup class="citation" id="cite-deepseek-v4-1"><a href="#ref-deepseek-v4" aria-label="参考文献 7: DeepSeek-V4 Technical Report">[7]</a></sup> <sup class="citation" id="cite-minimax01-1"><a href="#ref-minimax01" aria-label="参考文献 8: MiniMax-01: Scaling Foundation Models with Lightning Attention">[8]</a></sup> <sup class="citation" id="cite-minimax-m1-1"><a href="#ref-minimax-m1" aria-label="参考文献 9: MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention">[9]</a></sup> <sup class="citation" id="cite-minimax-sparse-1"><a href="#ref-minimax-sparse" aria-label="参考文献 10: MiniMax Sparse Attention">[10]</a></sup> <sup class="citation" id="cite-kimi3-1"><a href="#ref-kimi3" aria-label="参考文献 11: Kimi K3 Technical Report">[11]</a></sup></p>
+<p>ERNIE 5.5 Flash Base 组合混合注意力、VHA 等多种效率机制。VHA 通过线性混合探索头多样性，而非简单增加存储头数。OpenAI 的 gpt-oss 模型卡披露交替注意力模式，但这些细节不能被投射到专有 GPT 模型上。<sup class="citation" id="cite-ernie55-1"><a href="#ref-ernie55" aria-label="参考文献 12: ERNIE 5.5 Flash Base">[12]</a></sup> <sup class="citation" id="cite-ernie-vha-1"><a href="#ref-ernie-vha" aria-label="参考文献 13: Virtual Head Attention">[13]</a></sup> <sup class="citation" id="cite-gpt-oss-1"><a href="#ref-gpt-oss" aria-label="参考文献 14: gpt-oss-120b &amp; gpt-oss-20b Model Card">[14]</a></sup></p>
+<p>每一种状态表示都对应一套访问规则。压缩改变什么能留下，递归改变什么会被覆盖，稀疏选择改变什么会被读到。需要分别检查这些操作有没有丢掉任务所需的信息，后续推理未必能恢复它。</p>
+<h2 id="memory-policy">Agent 记忆的分层与更新</h2>
+<p>实际 agent 往往需要几层记忆：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>适合保存什么</th>
+<th>常见生命周期</th>
+<th>主要失败</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>当前上下文</td>
+<td>即时证据与活跃推理</td>
+<td>一次请求或工作会话</td>
+<td>注意力稀释、过期指令</td>
+</tr>
+<tr>
+<td>工作状态</td>
+<td>目标、约束、未解决问题、产物状态</td>
+<td>一个任务</td>
+<td>摘要丢掉有约束力的条件</td>
+</tr>
+<tr>
+<td>外部记录</td>
+<td>带版本事实、文档、过去事件</td>
+<td>跨会话</td>
+<td>检索失败、陈旧写入、权限错误</td>
+</tr>
+<tr>
+<td>学习参数或神经记忆</td>
+<td>泛化行为或压缩经验</td>
+<td>随模型而定</td>
+<td>更新难审计、信息相互干扰</td>
+</tr>
+</tbody>
+</table></div>
+<p>MemGPT 把记忆层之间的信息迁移纳入 agent 控制问题。Anthropic 的 context engineering 讨论压缩、结构化笔记与子 agent 模式。Titans 研究的是另一种机制：在测试时更新神经记忆模块。保存摘要以便检索、更新递归隐藏状态、更新记忆参数，不能当成同一种操作。<sup class="citation" id="cite-memgpt-1"><a href="#ref-memgpt" aria-label="参考文献 15: MemGPT: Towards LLMs as Operating Systems">[15]</a></sup> <sup class="citation" id="cite-anthropic-context-1"><a href="#ref-anthropic-context" aria-label="参考文献 16: Effective context engineering for AI agents">[16]</a></sup> <sup class="citation" id="cite-titans-1"><a href="#ref-titans" aria-label="参考文献 17: Titans: Learning to Memorize at Test Time">[17]</a></sup></p>
+<p>RAG 可以把旧文档重新带入上下文，但检索本身不决定它是否仍然权威。策略仍需决定写什么、如何合并变化、何时检索，以及删除什么。</p>
+<h2 id="versioned-state">记住一次修正</h2>
+<p>回到预算例子，比较三种简单存储策略：</p>
+<section class="experiment memory-demo" data-demo="memory" aria-labelledby="memory-title">
+<span class="evidence-label">可追溯状态</span>
+<h3 id="memory-title">记住旧事实，还是记住它已经被修正？</h3>
+<p class="experiment-intro">一个简化的项目预算变更。选择存储策略，看最终决策会读到哪个事实。</p>
+<div class="fusion-tabs" role="group" aria-label="记忆策略"><button type="button" aria-pressed="true" data-mode="first">只留首次摘要</button><button type="button" aria-pressed="false" data-mode="latest">最近消息</button><button type="button" aria-pressed="false" data-mode="versioned">带版本与出处的事实</button></div>
+<ol class="memory-facts"><li>09:00 · 用户确认：项目 A 的预算上限为 <strong>10 万</strong>。</li><li class="fact-correction">10:30 · 用户修正：项目 A 预算调整为 <strong>6 万</strong>，替代前次额度。</li><li>11:00 · 工具反馈：候选方案 B 报价为 <strong>8 万</strong>。</li><li>11:10 · 用户询问：方案 B 是否超出已确认预算？</li></ol>
+<div class="memory-output bad" role="status" aria-live="polite"><strong data-result="answer">错误：没有超预算。</strong><p data-result="reason">首次摘要保留了 10 万，却丢失了后续修正。信息被存下来了，状态却过期了。</p></div>
+<p class="experiment-footnote">确定性规则演示，不调用模型。带版本的记忆也会误写；真实系统还需验证来源、冲突、过期、删除与权限。这里把明确修正视为有效更新，不把任意新消息都视为真。</p>
+</section>
+
+<p>首次摘要保留了一个真实、但已经失效的事实；最近窗口保留了报价与问题，却丢掉预算；带版本记录则可以保留修正以及它与旧值的关系。</p>
+<p>最小事实记录可以像这样：</p>
+<pre><code class="language-json">{
+  &quot;entity&quot;: &quot;project:A&quot;,
+  &quot;field&quot;: &quot;budget_limit&quot;,
+  &quot;value&quot;: 60000,
+  &quot;source&quot;: &quot;user-message:10:30&quot;,
+  &quot;valid_from&quot;: &quot;10:30&quot;,
+  &quot;supersedes&quot;: &quot;user-message:09:00&quot;,
+  &quot;status&quot;: &quot;confirmed&quot;
+}
+</code></pre>
+<p>这个小 schema 把数值和让它生效的事件分开了。真要实现，还得补齐日期、时区、币种、访问控制和删除语义。这些字段和语义取决于具体应用，上面的记录只是最小示例。</p>
+<p>“最新的获胜”并不够。比用户指令更新的检索文档，可能讨论的是另一个项目；引用段落可能描述假设额度；工具结果可能不完整或不可信。适当来源给出的明确修正可以覆盖旧事实，但任意新消息不应自动获得这个权力。</p>
+<p>这样一来，writer 的责任就很重。两个项目一旦合错，再好的 retriever 也只会忠实地取回错误状态。重要更新保留原始来源，才能定位并撤销错误合并。</p>
+<h2 id="decision-preserving-compression">摘要要保留约束和更新关系</h2>
+<p>摘要即使读起来通顺，也可能漏掉决定答案的约束。压缩任务记录时，需要保留会影响后续操作的信息。</p>
+<p>预算案例里，光保存 10 万和 6 万，却不保存替代关系，并不够。代码任务中，“测过了”不如记住测的是哪个 commit、哪些测试失败、之后产物有没有改变。研究任务中，没有日期和适用范围的结论，在新证据出现后可能产生误导。</p>
+<p>一个压缩状态 <code>M(H)</code> 的概念目标，是相对于完整历史 <code>H</code> 降低后续决策损失：</p>
+<div class="math-block">\mathbb E_{q\sim\mathcal Q}
+\left[\ell\bigl(a(M(H),q),a^*(H,q)\bigr)\right].</div>
+
+<p><code>Q</code> 是未来问题的分布，<code>a*</code> 是掌握完整证据时适当的动作。这是解释性形式化，不是某个基准结果。困难在于未来问题并不完全已知，有限摘要无法保留所有可能细节。</p>
+<p>一种实现方式是紧凑工作状态加上可回查的原始证据。前者可以围绕接下来最可能的决策优化，不必假装预见所有未来问题。当前状态无法支持答案时，系统还得有路回到原材料。</p>
+<h2 id="frontier-memory">持久 agent 让记忆变得可检验</h2>
+<p>Gemini 1.5 报告展示了可提供多模态上下文量的大幅扩展。这让模型能访问更多证据，但本身不定义跨会话的写入、修订或删除策略。<sup class="citation" id="cite-gemini15-1"><a href="#ref-gemini15" aria-label="参考文献 18: Gemini 1.5: Unlocking multimodal understanding across millions of tokens of context">[18]</a></sup></p>
+<p>Meta 的 Muse Wonder 发布文明确介绍跨对话 Active Memory，以及对持续目标的 Active Focus。这是产品承诺层面的相关证据，却未披露底层是检索文本、摘要、学习状态还是组合。Muse Spark Open 的百万 token 窗口规格，则属于另一种主张。<sup class="citation" id="cite-muse-wonder-1"><a href="#ref-muse-wonder" aria-label="参考文献 19: Introducing Muse Wonder and Muse Wonder Full: Frontier Models for Agents">[19]</a></sup> <sup class="citation" id="cite-muse-open-1"><a href="#ref-muse-open" aria-label="参考文献 20: Muse Spark Open — Meta OSS Cookbook">[20]</a></sup></p>
+<p>区分它们会改变评测方式。一个承诺记住偏好的产品，应检查修正是否生效、被删除的偏好是否通过衍生摘要重新出现、一个项目的信息是否混入另一个项目。这些是状态管理测试，不只是更大的“大海捞针”。</p>
+<p>摘要也会过期。如果工具在摘要写入后又修改了文件，下一步操作前就需要核对文件版本，不能继续沿用摘要里的检查结果。</p>
+<h2 id="offline-memory">记忆把计算搬到了另一个时间点</h2>
+<p>记忆准备的成本也可以看作：<strong>提前支付的测试时计算</strong>。整理昨天的证据，可能省掉明天的搜索，或者避免再犯一次错。但这样的节省得发生足够多次，才能把整理成本赚回来。</p>
+<p>Anthropic 在 2026 年 11 月的记忆报告中，区分会话内笔记与称为 dreaming 的离线整理。它描述了依据原始轨迹修正错误游戏笔记，以及围绕大规模文档建设 wiki 的过程。对照中也有很有价值的负结果：当任务证据在单份文档中即可找到时，wiki 未表现出明显帮助；另一个 wiki 甚至比源文档还大。更多记忆处理，并不自动产生更好的抽象。<sup class="citation" id="cite-anthropic-memory-2026-1"><a href="#ref-anthropic-memory-2026" aria-label="参考文献 21: The components of agent memory \ Anthropic">[21]</a></sup></p>
+<p>令 <code>Cbuild</code> 表示构建记忆表示的成本，<code>ΔCquery</code> 表示每个未来查询节省的成本，单位相同。暂不计维护与准确率变化，收回投入需要：</p>
+<div class="math-block">Q\,\Delta C_{\mathrm{query}}&gt;C_{\mathrm{build}}.</div>
+
+<p>如果整理花 20 个计算单位，每次查询省 0.5，那么需要超过 40 次相似查询。反复使用的项目可能值得，一次性任务未必。真实账目还要加上更新、删除、存储与错误决策的成本。缓存一个误解，可能检索很便宜，使用很昂贵。</p>
+<p>决定保留哪些记忆，需要估计后续任务会用到什么。Letta 的公开文章认为，上下文组装、压缩与状态归属是 harness 的职责，单独的检索无法控制它们。这是对架构职责的划分，不能据此判断某个产品最优。优秀的搜索组件，仍可能被放进一个以错误优先级加载过期指令的记忆系统。<sup class="citation" id="cite-letta-memory-2026-1"><a href="#ref-letta-memory-2026" aria-label="参考文献 22: Why Memory Isn&#x27;t a Plugin">[22]</a></sup></p>
+<p>这也限制了“只记失败”的规则。成功轨迹可能揭示值得保留的不变量，失败轨迹可能包含错误诊断。上述记忆报告的干预发现，对更强模型强制使用仅记录失败的规则，可能削弱记忆带来的收益。该保留的是对未来决策有用、得到支持的知识，以及足以修订它的来源。<sup class="citation" id="cite-anthropic-memory-2026-2"><a href="#ref-anthropic-memory-2026" aria-label="参考文献 21: The components of agent memory \ Anthropic">[21]</a></sup></p>
+<h2 id="memory-deletion">删除记忆时还要处理摘要、索引和缓存</h2>
+<p>假设某个偏好同时出现在原始对话、摘要、向量索引和预加载档案中。如果只删档案条目，摘要仍可被检索，下一次整理就可能把偏好写回来。不需要任何组件怀有恶意，一条局部合理的写入规则就足够了。</p>
+<p>11 月的 <em>ForgetMeNot</em> 预印本使用合成人设审计记忆行为，区分可见笔记、观察到的回忆与删除效果。其证据来自行为且依赖配置，并非直接查看闭源存储。这恰好说明：评测必须写清楚接口承诺删除什么，以及哪些路径仍可能提供同一信息。<sup class="citation" id="cite-forgetmenot-2026-1"><a href="#ref-forgetmenot-2026" aria-label="参考文献 23: ForgetMeNot: Auditing Memory Driven Privacy Risks in Commercial AI Agents">[23]</a></sup></p>
+<p>删除和替代事件需要传递到所有能写回记忆的进程。为授权审计保留的证据，与可以继续影响答案的信息，可以有不同状态。原始记录是否也要删，由产品约定决定；实现要做的是让这项决定传到每一份派生视图。</p>
+<p>失效处理和来源记录的收益，可以与直接增加检索文本的 baseline 比较。固定语料，加入修正与删除要求，在相同检索预算下检查后续决策。如果更大的无版本 context 也处理得一样好，那就还没必要维护更复杂的状态机制。</p>
+<h2 id="memory-evaluation">用反事实检验记忆是否有用</h2>
+<p>一个最小的反事实测试是：只把修正后的 6 万换成 9 万。对 8 万报价的判断应该翻转，措辞、历史长度、干扰项尽量不动。如果答案没变，系统可能仍依赖旧状态，或者没有把新证据用于判断。</p>
+<p>可以使用几类干预：</p>
+<ul>
+<li><strong>位置：</strong>移动证据，但不改内容。</li>
+<li><strong>修订：</strong>添加有效修正，同时保留旧记录。</li>
+<li><strong>实体隔离：</strong>交错两个相似项目，但使用不同约束。</li>
+<li><strong>时间有效性：</strong>区分“过去是”“现在是”“将变成”。</li>
+<li><strong>删除：</strong>移除事实，检查索引、摘要与缓存是否使它重现。</li>
+<li><strong>权威性：</strong>加入不应覆盖确认指令的矛盾引文或工具结果。</li>
+</ul>
+<p>分别测提取精度、检索召回率、状态更新正确率与最终决策准确率，再加入时延和存储成本。端到端分数适合验收，中间指标则帮助定位需要修复的组件。</p>
+<p>对于长上下文架构，在长度递增时运行这些任务，并尽可能固定时延或成本。模型也许能接收更多 token，却贵到无法交互使用；高效稀疏或递归设计也许在多数任务成功，却恰好漏掉某项应用不能丢的细节。</p>
+<p>在开头的例子中，报价应被拒绝，因为当前有效上限是 6 万；预算被合法改到 9 万后，则应接受。这组测试检查记忆系统能否将状态更新应用到后续决策，而不只是找回几个数字。</p><section class="references" aria-labelledby="references"><h2 id="references">参考文献</h2><ol><li id="ref-lost-middle"><a class="ref-title" href="https://arxiv.org/html/2307.03172v3">Lost in the Middle: How Language Models Use Long Contexts</a> · 2023 <a class="ref-back" href="#cite-lost-middle-1" aria-label="返回正文引用 1.1">↩</a></li><li id="ref-ruler"><a class="ref-title" href="https://arxiv.org/html/2404.06654v3">RULER: What’s the Real Context Size of Your Long-Context Language Models?</a> · 2024 <a class="ref-back" href="#cite-ruler-1" aria-label="返回正文引用 2.1">↩</a></li><li id="ref-deepseek-v2"><a class="ref-title" href="https://arxiv.org/html/2405.04434v5">DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model</a> · 2024 <a class="ref-back" href="#cite-deepseek-v2-1" aria-label="返回正文引用 3.1">↩</a></li><li id="ref-deepseek-v3"><a class="ref-title" href="https://arxiv.org/html/2412.19437v2">DeepSeek-V3 Technical Report</a> · 2024 <a class="ref-back" href="#cite-deepseek-v3-1" aria-label="返回正文引用 4.1">↩</a></li><li id="ref-deepseek32"><a class="ref-title" href="https://arxiv.org/html/2512.02556v1">DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models</a> · 2025 <a class="ref-back" href="#cite-deepseek32-1" aria-label="返回正文引用 5.1">↩</a></li><li id="ref-glm5"><a class="ref-title" href="https://arxiv.org/html/2602.15763v1">GLM-5: from Vibe Coding to Agentic Engineering</a> · 2026 <a class="ref-back" href="#cite-glm5-1" aria-label="返回正文引用 6.1">↩</a></li><li id="ref-deepseek-v4"><a class="ref-title" href="https://arxiv.org/html/2606.19348v1">DeepSeek-V4 Technical Report</a> · 2026 <a class="ref-back" href="#cite-deepseek-v4-1" aria-label="返回正文引用 7.1">↩</a></li><li id="ref-minimax01"><a class="ref-title" href="https://arxiv.org/pdf/2501.08313">MiniMax-01: Scaling Foundation Models with Lightning Attention</a> · 2025 <a class="ref-back" href="#cite-minimax01-1" aria-label="返回正文引用 8.1">↩</a></li><li id="ref-minimax-m1"><a class="ref-title" href="https://arxiv.org/html/2506.13585v1">MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention</a> · 2025 <a class="ref-back" href="#cite-minimax-m1-1" aria-label="返回正文引用 9.1">↩</a></li><li id="ref-minimax-sparse"><a class="ref-title" href="https://arxiv.org/html/2606.13392v1">MiniMax Sparse Attention</a> · 2026 <a class="ref-back" href="#cite-minimax-sparse-1" aria-label="返回正文引用 10.1">↩</a></li><li id="ref-kimi3"><a class="ref-title" href="https://arxiv.org/html/2607.24653v1">Kimi K3 Technical Report</a> · 2026 <a class="ref-back" href="#cite-kimi3-1" aria-label="返回正文引用 11.1">↩</a></li><li id="ref-ernie55"><a class="ref-title" href="https://ernie.baidu.com/release/ernie-5-5-flash-base/">ERNIE 5.5 Flash Base</a> · 2026 <a class="ref-back" href="#cite-ernie55-1" aria-label="返回正文引用 12.1">↩</a></li><li id="ref-ernie-vha"><a class="ref-title" href="https://arxiv.org/html/2610.17959v1">Virtual Head Attention</a> · 2026 <a class="ref-back" href="#cite-ernie-vha-1" aria-label="返回正文引用 13.1">↩</a></li><li id="ref-gpt-oss"><a class="ref-title" href="https://arxiv.org/html/2508.10925v1">gpt-oss-120b &amp; gpt-oss-20b Model Card</a> · 2025 <a class="ref-back" href="#cite-gpt-oss-1" aria-label="返回正文引用 14.1">↩</a></li><li id="ref-memgpt"><a class="ref-title" href="https://arxiv.org/html/2310.08560v2">MemGPT: Towards LLMs as Operating Systems</a> · 2023 <a class="ref-back" href="#cite-memgpt-1" aria-label="返回正文引用 15.1">↩</a></li><li id="ref-anthropic-context"><a class="ref-title" href="https://www.anthropic.com/research/effective-context-engineering-for-ai-agents">Effective context engineering for AI agents</a> · 2025 <a class="ref-back" href="#cite-anthropic-context-1" aria-label="返回正文引用 16.1">↩</a></li><li id="ref-titans"><a class="ref-title" href="https://arxiv.org/html/2501.00663v1">Titans: Learning to Memorize at Test Time</a> · 2025 <a class="ref-back" href="#cite-titans-1" aria-label="返回正文引用 17.1">↩</a></li><li id="ref-gemini15"><a class="ref-title" href="https://arxiv.org/html/2403.05530v5">Gemini 1.5: Unlocking multimodal understanding across millions of tokens of context</a> · 2024 <a class="ref-back" href="#cite-gemini15-1" aria-label="返回正文引用 18.1">↩</a></li><li id="ref-muse-wonder"><a class="ref-title" href="https://about.fb.com/news/2026/10/introducing-muse-wonder-models/">Introducing Muse Wonder and Muse Wonder Full: Frontier Models for Agents</a> · 2026 <a class="ref-back" href="#cite-muse-wonder-1" aria-label="返回正文引用 19.1">↩</a></li><li id="ref-muse-open"><a class="ref-title" href="https://github.com/meta-models/meta-oss-cookbook/tree/main/muse-spark">Muse Spark Open — Meta OSS Cookbook</a> · 2026 <a class="ref-back" href="#cite-muse-open-1" aria-label="返回正文引用 20.1">↩</a></li><li id="ref-anthropic-memory-2026"><a class="ref-title" href="https://www.anthropic.com/research/components-of-agent-memory">The components of agent memory \ Anthropic</a> · 2026 <a class="ref-back" href="#cite-anthropic-memory-2026-1" aria-label="返回正文引用 21.1">↩1</a> <a class="ref-back" href="#cite-anthropic-memory-2026-2" aria-label="返回正文引用 21.2">↩2</a></li><li id="ref-letta-memory-2026"><a class="ref-title" href="https://www.letta.com/blog/why-memory-isnt-a-plugin/">Why Memory Isn&#x27;t a Plugin</a> · 2026 <a class="ref-back" href="#cite-letta-memory-2026-1" aria-label="返回正文引用 22.1">↩</a></li><li id="ref-forgetmenot-2026"><a class="ref-title" href="https://arxiv.org/html/2611.29804v1">ForgetMeNot: Auditing Memory Driven Privacy Risks in Commercial AI Agents</a> · 2026 <a class="ref-back" href="#cite-forgetmenot-2026-1" aria-label="返回正文引用 23.1">↩</a></li></ol></section><nav class="article-end" aria-label="更多文章"><a href="native-multimodal.zh.html"><small>上一篇</small>原生多模态：表示、训练目标与路由</a><a href="model-architecture.zh.html"><small>下一篇</small>大模型架构：MoE、注意力与持久状态</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.zh.xml">RSS</a></footer></body></html>

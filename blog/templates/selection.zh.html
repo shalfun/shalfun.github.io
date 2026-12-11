@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="selection" aria-labelledby="selection-title">
+<span class="evidence-label">Judge 出错的机会</span>
+<h3 id="selection-title">每个候选 1%，不等于整次搜索 1%。</h3>
+<p class="experiment-intro">检查 50 个错误候选，每个有独立的 1% 概率被误接收。这是在计算出错机会，并未估计最终交付答案的准确率。</p>
+<div class="experiment-controls"><label><span>错误候选数 N <output data-value="n">50</output></span><input aria-label="错误候选数量" name="n" type="range" min="1" max="200" value="50"></label><label><span>单个候选误接收概率 f <output data-value="f">1.0%</output></span><input aria-label="每个错误候选被误接收的概率" name="f" type="range" min="0" max="10" step="0.1" value="1"></label></div>
+<div class="metric-grid two-metrics" role="status" aria-live="polite"><div><strong data-result="any">39.5%</strong><span>至少一次误接收的概率</span></div><div><strong data-result="expected">0.50</strong><span>误接收数量的期望</span></div></div>
+<div class="probability-track" aria-hidden="true"><span data-bar="any" style="width:39.4994%"></span></div>
+<p class="experiment-footnote">假设错误候选上的误判独立同分布，分别计算 1 − (1 − f)ᴺ 与 Nf。真实搜索可能专门寻找系统性错误。这里没有假设最终选择器，因此图中不是最终答案错误率，也不是模型实测。</p>
+</section>

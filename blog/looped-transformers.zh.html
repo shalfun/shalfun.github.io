@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Looped Transformer：效果与推理成本 · Shalfun</title><meta name="description" content="共享权重确实省存储。一个正确答案最终能不能更便宜，还要看循环次数、KV 状态和输出长度。"><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/looped-transformers.zh.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/looped-transformers.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/looped-transformers.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/looped-transformers.html"><meta property="og:locale" content="zh_CN"><meta property="og:title" content="Looped Transformer：效果与推理成本"><meta property="og:description" content="共享权重确实省存储。一个正确答案最终能不能更便宜，还要看循环次数、KV 状态和输出长度。"><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/looped-transformers.zh.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/looped-transformers.zh.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.zh.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Looped Transformer：效果与推理成本", "description": "共享权重确实省存储。一个正确答案最终能不能更便宜，还要看循环次数、KV 状态和输出长度。", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "zh-CN", "mainEntityOfPage": "https://shalfun.github.io/blog/looped-transformers.zh.html", "image": "https://shalfun.github.io/blog/assets/covers/looped-transformers.zh.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">跳到正文</a>
+<nav class="navbar" aria-label="主导航"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog-zh" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog-zh">← Blog</a><nav class="language-switch" aria-label="阅读语言"><a href="looped-transformers.html" lang="en" hreflang="en">EN</a><a href="looped-transformers.zh.html" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a></nav></div>
+<header class="article-header"><h1>Looped Transformer：效果与推理成本</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="SMELT 论文发布">主题日期 <time class="article-date" datetime="2026-09-01">2026.09.01</time></span><span class="article-updated">更新 <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="目录"><p>目录</p><div class="toc">
+<ul>
+<li><a href="#mechanism">究竟什么在循环，什么没有共享</a></li>
+<li><a href="#ledger">换一个 baseline，节省的含义就变了</a></li>
+<li><a href="#quality">对齐预算后比较模型效果</a></li>
+<li><a href="#inkling">Inkling 的执行次数、KV 容量与实测延迟</a></li>
+<li><a href="#cache">权重一样，不代表 KV 可以直接互换</a></li>
+<li><a href="#adaptive">自适应深度的调度开销</a></li>
+<li><a href="#experiment">如何测量质量—成本曲线</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">回到顶部 ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>目录</summary><div class="toc">
+<ul>
+<li><a href="#mechanism">究竟什么在循环，什么没有共享</a></li>
+<li><a href="#ledger">换一个 baseline，节省的含义就变了</a></li>
+<li><a href="#quality">对齐预算后比较模型效果</a></li>
+<li><a href="#inkling">Inkling 的执行次数、KV 容量与实测延迟</a></li>
+<li><a href="#cache">权重一样，不代表 KV 可以直接互换</a></li>
+<li><a href="#adaptive">自适应深度的调度开销</a></li>
+<li><a href="#experiment">如何测量质量—成本曲线</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/looped-transformers.zh.svg" alt="共享 core 执行多轮，分别计算唯一权重、层执行次数与推理状态。" width="800" height="420"></figure>
+<p>Looped Transformer 在多个深度步骤中复用同一个 core。相对于执行深度相同的 untied stack，它减少了权重存储；推理成本仍取决于 core 执行多少轮，以及每轮维护多少状态。</p>
+<p>比较成本时，需要同时计入层的重复执行、每轮状态、输出 token 数，以及容纳模型所需的设备数量。更短的输出可能抵消额外循环开销；更小的 checkpoint 也可能减少 offload 或跨卡通信。比较这些收益时，需要分别选定 baseline。</p>
+<h2 id="mechanism">究竟什么在循环，什么没有共享</h2>
+<p>一个常见抽象是：prelude 处理输入，recurrent core 更新 hidden state，coda 产生 logits。Universal Transformer 很早就讨论过对整段序列反复细化表示，以及 adaptive computation。今天的 depth-recurrent LM，是把这条思路带到更大规模的语言模型训练与推理系统里。<sup class="citation" id="cite-universal-transformer-1"><a href="#ref-universal-transformer" aria-label="参考文献 1: Universal Transformers">[1]</a></sup></p>
+<p>可以用下面的示意描述一次更新：</p>
+<div class="math-block">h^{(r+1)}=g_{\theta}\!\left(h^{(r)},x,\mathcal{K}^{(r)}\right),\qquad y=f_{\mathrm{out}}\!\left(h^{(R)}\right).</div>
+
+<p>每轮可以复用同一组参数 <code>θ</code>，但 hidden state 在变，所需的历史状态也可能在变。input injection、gate、residual、normalization 和停止策略，决定多轮计算是在保留并细化信息，还是逐渐把信息冲淡。这个式子表达一类机制，并不是下面所有模型的精确结构图。</p>
+<p>Huginn 用一个在 800B token 上训练的 3.5B 模型探索 latent test-time compute。执行计算可对应到大得多的模型，不意味着 checkpoint 因此存下了同等大模型的知识。Ouro 也区分了知识的操作能力与知识容量：它的 1.4B / 2.6B 循环模型使用了 7.7T 训练 token。跨模型比较效果时，还需要考虑数据量与训练 recipe 的差异。<sup class="citation" id="cite-recurrent-depth-2025-1"><a href="#ref-recurrent-depth-2025" aria-label="参考文献 2: Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach">[2]</a></sup> <sup class="citation" id="cite-ouro-2025-1"><a href="#ref-ouro-2025" aria-label="参考文献 3: Scaling Latent Reasoning via Looped Language Models">[3]</a></sup></p>
+<p>这些结果支持进一步在重复应用同一变换的任务上测试 recurrence，例如细化估计、传播约束、组合算法步骤。仅增加轮数，尚不能证明知识容量也随之增加；缺少的观察仍可能需要检索或工具调用。</p>
+<h2 id="ledger">换一个 baseline，节省的含义就变了</h2>
+<p>设一个玩具模型有 16 层只跑一次，另有 16 层 core 跑四次。它只存 32 层不同的权重，每个生成 token 却执行 80 次层计算。暂时假设各层宽度、精度和单次成本相同，忽略 embedding、prefill 和系统开销。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>对比对象</th>
+<th>唯一层权重</th>
+<th>每个输出 token 的层计算</th>
+<th>能得出的结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>不共享权重的 80 层模型</td>
+<td>32 / 80 = 40%</td>
+<td>80 / 80 = 1×</td>
+<td>层权重存储少 60%，层计算大体相同</td>
+</tr>
+<tr>
+<td>32 层只跑一遍的模型</td>
+<td>32 / 32 = 100%</td>
+<td>80 / 32 = 2.5×</td>
+<td>层权重存储相同，每个 token 计算更多</td>
+</tr>
+</tbody>
+</table></div>
+<p>第一种比较隔离了存储收益，第二种比较显示了额外计算。两者都还没有对齐答案质量，因此都不能直接给出正确答案的成本。</p>
+<p>如果循环模型的输出长度变成一遍模型的一半，玩具 decode 工作量之比是 <code>2.5 × 0.5 = 1.25</code>：答案更短，层计算反而多了 25%。若只输出原来的 30%，比值才降到 0.75。在这些假设下，break-even 的输出长度比例是 0.4。</p>
+<section class="experiment" data-demo="loops" aria-labelledby="loops-title">
+<span class="evidence-label">先明确两个 baseline</span>
+<h3 id="loops-title">存的权重少了，每个 token 的工作可能更多。</h3>
+<p class="experiment-intro">玩具模型有 16 层只跑一次，16 层 core 共享执行。调节 core 轮数，以及相对同一个 32 层一遍模型的输出长度。</p>
+<div class="experiment-controls"><label><span>Core 轮数 R <output data-value="passes">4</output></span><input aria-label="Core 执行轮数" name="passes" type="range" min="1" max="8" value="4"></label><label><span>相对输出长度 <output data-value="length">50%</output></span><input aria-label="输出长度占一遍 baseline 的百分比" name="length" type="range" min="10" max="150" step="5" value="50"></label></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="weights">40.0%</strong><span>相对同等执行深度、不共享权重模型的权重存储</span></div><div><strong data-result="token">2.50×</strong><span>相对 32 层一遍模型的每 token 层工作量</span></div><div><strong data-result="work">1.25×</strong><span>相对一遍模型的总 decode 层工作量</span></div></div>
+<p class="experiment-explanation" data-result="detail">32 个唯一层，每 token 执行 80 次层计算。相对一遍 baseline，总 decode 层工作量要下降，输出长度需低于它的 40.0%。</p>
+<p class="experiment-footnote">假设层大小、单次执行成本相同，固定 32 个唯一层。还需答案质量可比，但本图不验证效果。忽略 prefill、embedding、attention 随上下文变化的成本、KV 状态、routing 与 serving 开销。层工作量不是 latency 或 FLOPs 实测。</p>
+</section>
+
+<p>一般化地，设单次执行部分有 <code>L_s</code> 层，共享 core 有 <code>L_c</code> 层，执行 <code>R</code> 轮：</p>
+<div class="math-block">W_{\mathrm{relative}}\approx\frac{N_{\mathrm{loop}}}{N_{\mathrm{base}}}\frac{L_s+RL_c}{L_s+L_c}.</div>
+
+<p>这是相对于一遍版本的层工作量近似，不是 latency 公式。attention 成本取决于上下文长度；MoE router 改变激活计算；共享权重可能每轮仍要从 HBM 读一遍；activation 驻留与 fused kernel 也会改变结果。loop 如果改变了推理策略，答案质量更不能默认相同。</p>
+<p>模型能放进更少的设备时，还可能带来部署层面的收益。去掉 offload 或一道 tensor-parallel 边界，会改变层计算估算没有包含的传输成本。这类比较需要记录实际设备数与占用时间，因为 placement 也参与了收益。</p>
+<h2 id="quality">对齐预算后比较模型效果</h2>
+<p>解释循环版的 benchmark 收益，需要先明确固定了什么。等参数通常让循环版多做计算；等 FLOPs 可能需要缩 core 或改 expert 分配；等训练 wall time 又把 kernel 和通信算了进来。每种对比都有用，但回答的不是同一个问题。</p>
+<p>SMELT v3 专门研究 MoE 下的 budget matching：让中间一半层执行两轮，缩窄模型，增加 expert，并调整 KV 几何结构，近似对齐每 token FLOPs、非 embedding 总参数和 KV 大小。典型误差仍分别在 4%、1%、4% 以内。在这套对齐 recipe 下，两轮优于三轮和四轮，因为把预算继续给 loop，意味着其他部分必须更窄。<sup class="citation" id="cite-smelt-2026-1"><a href="#ref-smelt-2026" aria-label="参考文献 4: SMELT: Scaling Laws for Compute-Matched MoE Looped Transformers">[4]</a></sup></p>
+<p>论文中的 6.8–18.0% 节省，指的是<strong>有数据支持的计算区间内，通过拟合得到的同等 loss 所需训练 FLOPs 减少</strong>，并非实测推理加速。拟合来自有限 compute grid，超出区间的值是外推；不少 ablation 每组只有一次训练。引用这个节省比例时，需要同时说明拟合区间和实验次数。</p>
+<p>另一篇 11 月的 matched-budget 工作，将 gated update、cross-stage residual 和参数向 routed expert 的再分配结合起来。它在训练 1T token 后，报告了 69B MLA 与 51B KDA 两个版本在四个 benchmark 上平均提升 1.16 和 2.29 分。这是具体的效果证据，不是通用的 serving 成本估计。<sup class="citation" id="cite-loop-budget-2026-1"><a href="#ref-loop-budget-2026" aria-label="参考文献 5: Scaling Looped MoE Language Models under Matched Budgets: Information Flow and Parameter Allocation">[5]</a></sup></p>
+<p>这里还发生了参数预算的再分配。<strong>成功的 looped model 可以保持相同总参数量</strong>，把 core 省下的参数投给更多 expert。因此，复用 core 省下的参数也可以用于增加专家数量，不一定要缩小 checkpoint。</p>
+<h2 id="inkling">Inkling 的执行次数、KV 容量与实测延迟</h2>
+<p>Thinking Machines 报告 Inkling 2 Mini 有 26.4B 总参数、3.4B active parameters，以及把重复执行计入后的每 token 5.4B weight activations。这是三个不同的数字。发布文中的速度图，是按 614 GB/s、BF16、batch one、包含重复读取推算的理论带宽上限，不是硬件实测。约 20 GB 的部署体积还包含混合精度的贡献，不能全记在循环结构头上。<sup class="citation" id="cite-inkling-mini-2026-1"><a href="#ref-inkling-mini-2026" aria-label="参考文献 6: Introducing Inkling 2 Mini">[6]</a></sup></p>
+<p>vLLM 的实现报告更有信息量，因为它同时公开了执行与状态：production 架构有 24 个物理层，六层 prelude、十二层 core 跑三次、六层 coda，对应 48 次逻辑层执行。在该实现中，也有 48 份 KV cache 和 48 份 convolution state cache。每轮从 prelude 输出重新开始，通过 gated message 交换信息；把它简单说成“上一轮输出再过同一个网络”并不准确。<sup class="citation" id="cite-vllm-inkling-loop-2026-1"><a href="#ref-vllm-inkling-loop-2026" aria-label="参考文献 7: Inkling 2 Mini on vLLM: Day-0 Support for a Looped Model">[7]</a></sup></p>
+<p>同一报告测了一个<strong>可变 loop 的研究 checkpoint</strong>：单张 GB200，TP=1，4K context。下表只统计 forward pass 的 step time：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>轮数</th>
+<th>Batch 1</th>
+<th>Batch 32</th>
+<th>报告的 KV token 容量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>1.51 ms</td>
+<td>3.81 ms</td>
+<td>352K</td>
+</tr>
+<tr>
+<td>2</td>
+<td>2.67 ms</td>
+<td>5.92 ms</td>
+<td>233K</td>
+</tr>
+<tr>
+<td>3</td>
+<td>3.85 ms</td>
+<td>8.11 ms</td>
+<td>175K</td>
+</tr>
+<tr>
+<td>3，共享 KV</td>
+<td>3.86 ms</td>
+<td>8.10 ms</td>
+<td>194K</td>
+</tr>
+</tbody>
+</table></div>
+<p>在这个实验中，三轮的 batch-one step time 约为一轮的 2.55 倍。共享 KV 恢复了一部分容量，却几乎没有改变这里的耗时，而且每轮 conv state 仍然保留。固定 loop 的生产版 Mini 不接受这些可变轮数选项，因此不能把这张表直接描述成生产模型可供用户调节的速度—效果曲线。</p>
+<p>发布文的研究 checkpoint 还报告：从一轮到三轮，不输出 CoT 时的任务 horizon 从 16 秒提高到 37 秒，一些串行推理测试在更多轮时继续改善。但知识密集型任务未必同样获益。这说明额外 latent compute 可以有用，并不抵消 step cost，也不构成普遍的 scaling law。<sup class="citation" id="cite-inkling-mini-2026-2"><a href="#ref-inkling-mini-2026" aria-label="参考文献 6: Introducing Inkling 2 Mini">[6]</a></sup></p>
+<h2 id="cache">权重一样，不代表 KV 可以直接互换</h2>
+<p>第 <code>r</code> 轮的 key 可以写成：</p>
+<div class="math-block">K^{(r)}=W_Kh^{(r)}.</div>
+
+<p><code>W_K</code> 共享，而 hidden state 不同，算出的 key 就不必相同。把每轮 cache 直接指向第一轮，实际上改变了计算。共享 KV 可以是经过训练的架构选择，也可以是需要测效果损失的近似；单纯共享参数不会自动实现 KV 共享。近期 KV Replay 工作讨论的，正是循环结构、状态增长与 cache compression 训练之间的耦合。<sup class="citation" id="cite-loop-kv-replay-2026-1"><a href="#ref-loop-kv-replay-2026" aria-label="参考文献 8: Architectures and KV Replay for Depth-Recurrent Language Models">[8]</a></sup></p>
+<p>GLM-5.4 展示了另一种设计。发布文描述：在约 750B 规模的 GLM-5 上，把 28 层执行两轮，并加入随 token、iteration 变化的 gate。第二轮复用第一轮的 sparse global KV 与选择 index，同时保留自己的 local-window KV。因此，额外 loop 增加的是局部窗口状态，而非再加一份全上下文 cache。这是明确的结构设计，不能只凭“用了 loop”推断出来。<sup class="citation" id="cite-glm54-loop-2026-1"><a href="#ref-glm54-loop-2026" aria-label="参考文献 9: GLM-5.4: Toward Generalized Coding with Our First Loop Transformer">[9]</a></sup></p>
+<p>30B ablation 对齐了参数量，但总训练 compute 约多 10%。多数所列任务的输出长度减少 10–14%，还需要结合每 token 成本和任务质量，才能判断请求成本是否下降。原文提到的“marathon thinking”也提示，增加 latent depth 与学会何时停下来，是两项工作。</p>
+<p>GLM 从预训练 base 出发，SMELT 研究另一套 matched-budget recipe。这两组实验不能合成一个关于“从头训练 loop”的统一结论。GLM 发布文还写到未来开放权重；仅凭这项计划，也不能认定 checkpoint 已经可用。</p>
+<h2 id="adaptive">自适应深度的调度开销</h2>
+<p>Adaptive depth 让不同 token 执行不同轮数，runtime 因而需要 routing、重新 packing，并管理不同深度的状态。少数慢 token 可能决定请求延迟，routing 和 packing 也会消耗一部分省下的计算预算。</p>
+<p>Mixture-of-Recursions 学习 token 级深度分配，比较了按 recursion 选择性保留 KV、以及共享第一轮 KV 的策略。v3 报告最高 2.06× 吞吐提升，但测试协议很关键：吞吐实验使用约 360M 规模模型、空 prefix、约 256 个生成 token，既有固定 batch，也有按可容纳最大 batch 比较。附录 E 计入 forward 计算，<strong>没有计入 KV cache 写入和更新的时间</strong>。<sup class="citation" id="cite-mor-2025-1"><a href="#ref-mor-2025" aria-label="参考文献 10: Mixture-of-Recursions: Learning Dynamic Recursive Depths for Adaptive Token-Level Computation">[10]</a></sup></p>
+<p>它支持的是该协议下 depth batching 的收益，不是线上服务端到端必然快 2.06 倍。部署时，跳过的计算必须超过 routing 和 packing 的开销，同时保持效果。更大可用 batch 也可能贡献收益，因此还应报告什么 latency 约束允许使用这个 batch。</p>
+<p>另一条路是少跑几轮生成 draft，多跑几轮做 verification。Floodgates 用 shallow loop 做并行预测，配合 deep prefix cache、LoRA 与 full-depth verification，把循环结构和 speculative decoding 连起来。但论文报告的已经是这个组合系统的收益，不能再直接乘上别处的 DFlash 加速比；那会重复计算省掉的工作，也忽略瓶颈已经变化。<sup class="citation" id="cite-floodgates-2026-1"><a href="#ref-floodgates-2026" aria-label="参考文献 11: Looped Models are Fast Multi-Token Predictors">[11]</a></sup></p>
+<h2 id="experiment">如何测量质量—成本曲线</h2>
+<p>一个可行的实验是比较训练预算明确的 untied、fixed-loop、adaptive-loop 模型，再 sweep context length、concurrency、输出预算和轮数。任务保持相同，verifier 不能仅仅因为答案更短或更长就给额外分。</p>
+<p>除了效果，还应报告 TTFT、TPOT 中位数与尾部、总延迟、完成请求吞吐、峰值显存，以及每个成功任务消耗的 device-seconds。prefill 与 decode 分开；如果目标部署依赖加载或 offload，就把它们算进去；共享 KV 和 early exit 有多少效果损失，也应呈现。训练 FLOPs、GPU 时间与 API 账单应放在不同列。</p>
+<p>权重驻留是主要约束、有用计算可以重复执行、长上下文状态又不同比增长时，recurrence 是值得考虑的方案。Compute-bound 的 decode 留给额外轮数的空间更小。任务需要的是继续加工已有信息，还是补充模型缺失的知识，也会影响收益。</p>
+<p>Recurrent kernel 和经过训练的 state sharing 都可能降低成本；如果效果提升足以让小模型替代大模型，也可能减少部署开销。仍然需要按同一口径比较：减少了哪些计算，保留了哪些状态，以及在目标硬件上完成一道正确任务占用多少设备时间。</p>
+<p>关于连续序列反馈、梯度路径与 learned stopping，可继续读 <a href="latent-reasoning.zh.html">Latent Reasoning</a>。其中分别估算 latent steps 和输出 token 的成本，并讨论 recurrent depth 的部署问题。</p><section class="references" aria-labelledby="references"><h2 id="references">参考文献</h2><ol><li id="ref-universal-transformer"><a class="ref-title" href="https://arxiv.org/html/1807.03819v1">Universal Transformers</a> · 2018 <a class="ref-back" href="#cite-universal-transformer-1" aria-label="返回正文引用 1.1">↩</a></li><li id="ref-recurrent-depth-2025"><a class="ref-title" href="https://arxiv.org/html/2502.05171v1">Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach</a> · 2025 <a class="ref-back" href="#cite-recurrent-depth-2025-1" aria-label="返回正文引用 2.1">↩</a></li><li id="ref-ouro-2025"><a class="ref-title" href="https://arxiv.org/html/2510.25741v1">Scaling Latent Reasoning via Looped Language Models</a> · 2025 <a class="ref-back" href="#cite-ouro-2025-1" aria-label="返回正文引用 3.1">↩</a></li><li id="ref-smelt-2026"><a class="ref-title" href="https://arxiv.org/html/2609.01343v3">SMELT: Scaling Laws for Compute-Matched MoE Looped Transformers</a> · 2026 <a class="ref-back" href="#cite-smelt-2026-1" aria-label="返回正文引用 4.1">↩</a></li><li id="ref-loop-budget-2026"><a class="ref-title" href="https://arxiv.org/html/2611.34276v1">Scaling Looped MoE Language Models under Matched Budgets: Information Flow and Parameter Allocation</a> · 2026 <a class="ref-back" href="#cite-loop-budget-2026-1" aria-label="返回正文引用 5.1">↩</a></li><li id="ref-inkling-mini-2026"><a class="ref-title" href="https://thinkingmachines.ai/news/inkling-2-mini/">Introducing Inkling 2 Mini</a> · 2026 <a class="ref-back" href="#cite-inkling-mini-2026-1" aria-label="返回正文引用 6.1">↩1</a> <a class="ref-back" href="#cite-inkling-mini-2026-2" aria-label="返回正文引用 6.2">↩2</a></li><li id="ref-vllm-inkling-loop-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-11-20-inkling2-mini">Inkling 2 Mini on vLLM: Day-0 Support for a Looped Model</a> · 2026 <a class="ref-back" href="#cite-vllm-inkling-loop-2026-1" aria-label="返回正文引用 7.1">↩</a></li><li id="ref-loop-kv-replay-2026"><a class="ref-title" href="https://arxiv.org/html/2611.19446v1">Architectures and KV Replay for Depth-Recurrent Language Models</a> · 2026 <a class="ref-back" href="#cite-loop-kv-replay-2026-1" aria-label="返回正文引用 8.1">↩</a></li><li id="ref-glm54-loop-2026"><a class="ref-title" href="https://z.ai/blog/glm-5.4">GLM-5.4: Toward Generalized Coding with Our First Loop Transformer</a> · 2026 <a class="ref-back" href="#cite-glm54-loop-2026-1" aria-label="返回正文引用 9.1">↩</a></li><li id="ref-mor-2025"><a class="ref-title" href="https://arxiv.org/html/2507.10524v3">Mixture-of-Recursions: Learning Dynamic Recursive Depths for Adaptive Token-Level Computation</a> · 2025 <a class="ref-back" href="#cite-mor-2025-1" aria-label="返回正文引用 10.1">↩</a></li><li id="ref-floodgates-2026"><a class="ref-title" href="https://arxiv.org/html/2611.33896v1">Looped Models are Fast Multi-Token Predictors</a> · 2026 <a class="ref-back" href="#cite-floodgates-2026-1" aria-label="返回正文引用 11.1">↩</a></li></ol></section><nav class="article-end" aria-label="更多文章"><a href="evaluation-and-reward.zh.html"><small>上一篇</small>评测与 Reward Hacking</a><a href="dflash.zh.html"><small>下一篇</small>DFlash：并行 Drafting 与 Serving 成本</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.zh.xml">RSS</a></footer></body></html>

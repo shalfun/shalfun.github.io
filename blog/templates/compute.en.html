@@ -1,0 +1,8 @@
+<section class="experiment" data-demo="compute" aria-labelledby="compute-title">
+<span class="evidence-label">Idealized bound</span>
+<h3 id="compute-title">Generating a solution is only half the job.</h3>
+<p class="experiment-intro">For independent, identically distributed candidates, the probability of at least one correct answer is 1 − (1 − p)ᴺ. A deployed system still has to identify it.</p>
+<div class="experiment-controls"><label><span>Single-sample success p <output data-value="p">25%</output></span><input aria-label="Single-sample success rate" name="p" type="range" min="0" max="100" value="25"></label><label><span>Candidate count N <output data-value="n">8</output></span><input aria-label="Number of candidates" name="n" type="range" min="1" max="32" value="8"></label><label><span>Selection success, given a solution q <output data-value="q">75%</output></span><input aria-label="Conditional selector success rate" name="q" type="range" min="0" max="100" value="75"></label></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="oracle">90.0%</strong><span>At least one correct candidate</span></div><div><strong data-result="selected">67.5%</strong><span>Success after assumed selection</span></div><div><strong data-result="marginal">2.5%</strong><span>Ideal gain from one more candidate</span></div></div>
+<p class="experiment-footnote">q is an illustrative constant. Real evaluation must measure q(N), and candidates are usually correlated. More sampling need not improve delivered accuracy; pass@N is not the success rate of one chosen answer.</p>
+</section>

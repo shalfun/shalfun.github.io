@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speculative Decoding: Sampling Correctness and Inference Cost · Shalfun</title><meta name="description" content="Rejection sampling explains distribution preservation; acceptance rate, drafting cost, and verification cost determine the end-to-end speedup."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/speculative-decoding.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/speculative-decoding.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/speculative-decoding.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/speculative-decoding.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="Speculative Decoding: Sampling Correctness and Inference Cost"><meta property="og:description" content="Rejection sampling explains distribution preservation; acceptance rate, drafting cost, and verification cost determine the end-to-end speedup."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/speculative-decoding.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/speculative-decoding.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Speculative Decoding: Sampling Correctness and Inference Cost", "description": "Rejection sampling explains distribution preservation; acceptance rate, drafting cost, and verification cost determine the end-to-end speedup.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/speculative-decoding.html", "image": "https://shalfun.github.io/blog/assets/covers/speculative-decoding.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="speculative-decoding.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="speculative-decoding.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>Speculative Decoding: Sampling Correctness and Inference Cost</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="MagicDec long-context serving analysis">Topic date <time class="article-date" datetime="2024-09-05">2024.09.05</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#distribution-preservation">How rejection sampling preserves the target distribution</a></li>
+<li><a href="#distribution-overlap">Acceptance depends on draft–target distribution overlap</a></li>
+<li><a href="#cost-model">More accepted tokens can still be slower</a></li>
+<li><a href="#draft-evolution">From independent drafters to MTP</a></li>
+<li><a href="#hardware-regime">Batch size, context length, and hardware utilization</a></li>
+<li><a href="#selection-bias">Selection bias in adaptive verification</a></li>
+<li><a href="#traffic-policy">Adapting speculation to request type and load</a></li>
+<li><a href="#deployment-checklist">Deployment comparison</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#distribution-preservation">How rejection sampling preserves the target distribution</a></li>
+<li><a href="#distribution-overlap">Acceptance depends on draft–target distribution overlap</a></li>
+<li><a href="#cost-model">More accepted tokens can still be slower</a></li>
+<li><a href="#draft-evolution">From independent drafters to MTP</a></li>
+<li><a href="#hardware-regime">Batch size, context length, and hardware utilization</a></li>
+<li><a href="#selection-bias">Selection bias in adaptive verification</a></li>
+<li><a href="#traffic-policy">Adapting speculation to request type and load</a></li>
+<li><a href="#deployment-checklist">Deployment comparison</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/speculative-decoding.svg" alt="A cheap draft proposes a token block; one target pass verifies it, commits the accepted prefix, and corrects the first rejection." width="800" height="420"></figure>
+<p>Speculative decoding accelerates autoregressive inference by drafting several tokens with a cheaper model and verifying them with the target in parallel. It is particularly useful when target decoding is limited by memory traffic or kernel-launch overhead.</p>
+<p>The verification rule accepts a prefix and corrects the first rejection. Two questions need separate treatment: why does this preserve the target distribution, and when does it save time? The original papers settle the first under their assumptions. The second depends on the draft, verifier, and workload. <sup class="citation" id="cite-speculative-1"><a href="#ref-speculative" aria-label="Reference 1: Fast Inference from Transformers via Speculative Decoding">[1]</a></sup> <sup class="citation" id="cite-speculative-deepmind-1"><a href="#ref-speculative-deepmind" aria-label="Reference 2: Accelerating Large Language Model Decoding with Speculative Sampling">[2]</a></sup></p>
+<h2 id="distribution-preservation">How rejection sampling preserves the target distribution</h2>
+<p>Let <code>P</code> be the target’s next-token distribution and <code>Q</code> the draft’s distribution at the same prefix. Sample a proposal <code>x</code> from <code>Q</code>, then accept it with probability:</p>
+<div class="math-block">a(x)=\min\left(1,\frac{P(x)}{Q(x)}\right).</div>
+
+<p>A sampled proposal has <code>Q(x) &gt; 0</code>, so the ratio is well-defined on that event. If it is rejected, sample a correction from the normalized positive residual:</p>
+<div class="math-block">P_{\mathrm{res}}(x)=\frac{[P(x)-Q(x)]_+}{\sum_y[P(y)-Q(y)]_+}.</div>
+
+<p>When <code>P = Q</code>, rejection has probability zero, so no residual draw is needed. Otherwise, the accepted and residual paths together produce exactly <code>P</code>, in the idealized arithmetic of the algorithm. For a block, the target obtains the required conditional distributions by scoring the draft under a causal mask; after the first rejection, the remaining speculative suffix is discarded. If all proposals are accepted, an additional target token can be sampled.</p>
+<p>Consider a three-token vocabulary:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Token</th>
+<th>Target P</th>
+<th>Draft Q</th>
+<th>Accepted probability mass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>0.50</td>
+<td>0.60</td>
+<td>0.50</td>
+</tr>
+<tr>
+<td>B</td>
+<td>0.30</td>
+<td>0.30</td>
+<td>0.30</td>
+</tr>
+<tr>
+<td>C</td>
+<td>0.20</td>
+<td>0.10</td>
+<td>0.10</td>
+</tr>
+</tbody>
+</table></div>
+<p>The total accepted mass is 0.90. Rejection contributes the missing 0.10 entirely to C, recovering <code>(0.50, 0.30, 0.20)</code>. Simply resampling from <code>P</code> after rejection would not perform this correction correctly.</p>
+<p>“Exact” here means the output <strong>distribution</strong> matches the specified target sampler. It does not promise the same string under the same random seed as a different sampling implementation. Nor does the proof cover every approximate tree-acceptance rule, numerical implementation, or inconsistent application of temperature, top-p, and penalties. The target distribution after those transformations is the one the verifier must preserve.</p>
+<h2 id="distribution-overlap">Acceptance depends on draft–target distribution overlap</h2>
+<p>The expected acceptance rate at a prefix is:</p>
+<div class="math-block">\alpha=\sum_x Q(x)a(x)
+=\sum_x\min(P(x),Q(x))
+=1-\operatorname{TV}(P,Q).</div>
+
+<p>The relevant property is distribution overlap. A draft that solves more benchmarks can still have worse overlap with a particular target on a particular traffic mix. Different formatting, tool-call conventions, or reasoning style can make a semantically good continuation unlikely under the target. <sup class="citation" id="cite-speculative-2"><a href="#ref-speculative" aria-label="Reference 1: Fast Inference from Transformers via Speculative Decoding">[1]</a></sup></p>
+<p>Draft selection therefore depends on <strong>accepted target tokens per unit of total serving cost</strong>, evaluated on the prefixes encountered by the service. Standalone benchmark accuracy does not measure this quantity. A more capable draft is worth its extra cost only if the target agrees with it often enough.</p>
+<p>A shift from chat to code, or from short answers to long reasoning, can change both the draft distribution and the prefixes it sees. Measure acceptance by domain and by position inside a draft block. A single mean acceptance rate can hide an excellent first token and a poor fifth token.</p>
+<p>For position-dependent conditional acceptance rates, expected progress is:</p>
+<div class="math-block">\mathbb E[L]=1+\sum_{i=1}^{\gamma}\prod_{j=1}^{i}\alpha_j.</div>
+
+<p>Here each <code>αj</code> is conditioned on the earlier proposals having been accepted. Replacing all of them by one <code>α</code> is a useful cost model, not a faithful description of every request.</p>
+<h2 id="cost-model">More accepted tokens can still be slower</h2>
+<p>Normalize a standard target decoding step to one time unit. Let <code>c</code> be the cost of a draft step, <code>γ</code> the number of proposed tokens, and <code>v</code> the cost of verifying the block. With constant conditional acceptance:</p>
+<div class="math-block">\mathbb E[L]=\sum_{i=0}^{\gamma}\alpha^i,\qquad
+S=\frac{\mathbb E[L]}{v+\gamma c}.</div>
+
+<p>For <code>α = 0.8</code>, <code>γ = 5</code>, <code>c = 0.08</code>, and <code>v = 1.2</code>, expected progress is <code>3.68928</code> tokens and the modeled speedup is <code>2.3058×</code>. This is an arithmetic example, not a measurement of a named model or GPU.</p>
+<section class="experiment" data-demo="speculation" aria-labelledby="speculation-title">
+<span class="evidence-label">Cost model</span>
+<h3 id="speculation-title">Does a longer draft actually save time?</h3>
+<p class="experiment-intro">One target-model decoding step costs 1 unit. Assume a constant conditional acceptance rate; set verification cost explicitly. Queueing, scheduling, and communication are omitted.</p>
+<div class="experiment-controls"><label><span>Acceptance rate α <output data-value="alpha">80%</output></span><input aria-label="Draft acceptance rate" name="alpha" type="range" min="0" max="100" value="80"></label><label><span>Draft length γ <output data-value="gamma">5</output></span><input aria-label="Draft length" name="gamma" type="range" min="1" max="16" value="5"></label><label><span>Draft step cost c <output data-value="cost">0.08</output></span><input aria-label="Relative draft step cost" name="cost" type="range" min="0" max="50" value="8"></label><label><span>Block verification cost v <output data-value="verify">1.20</output></span><input aria-label="Relative block verification cost" name="verify" type="range" min="100" max="400" value="120" step="5"></label></div>
+<div class="comparison-bars" aria-hidden="true"><div class="comparison-bar"><span>Standard</span><div class="bar-track"><div class="bar-fill" data-bar="baseline"></div></div><span data-label="baseline"></span></div><div class="comparison-bar"><span>Speculative</span><div class="bar-track"><div class="bar-fill" data-bar="spec"></div></div><span data-label="spec"></span></div></div>
+<div class="experiment-result" role="status" aria-live="polite"><strong class="experiment-number" data-result="speed">2.31×</strong><span class="experiment-explanation" data-result="explanation">Each round commits 3.69 tokens on average and costs 1.60 time units.</span></div>
+<p class="experiment-footnote">An analytic example, not a hardware or model measurement. Default E[L] = 3.68928; S = 3.68928 / (1.20 + 5 × 0.08) = 2.3058. Verification cost depends on length and batch size: remeasure v when changing draft length.</p>
+</section>
+
+<p>If acceptance falls to 0.3 with the other values unchanged, expected progress is only about 1.43 tokens and speedup falls below 1. A draft can be cheap and still be a net loss. If acceptance approaches 1, the upper progress limit is <code>γ + 1</code>, but the denominator continues growing.</p>
+<p>This equation gives an initial cost estimate; measured stage times are needed for deployment. Verification gets more expensive with block length; trees add nodes and masks; a parallel draft does not cost <code>γ</code> identical steps. Higher acceptance improves throughput only when it compensates for the additional draft and verification cost.</p>
+<p>A particularly useful extension is an adaptive stopping rule: keep drafting only while the expected saved target work exceeds the extra drafting <strong>and verification</strong> cost. The acceptance profile, traffic load, and available headroom all influence that boundary.</p>
+<h2 id="draft-evolution">From independent drafters to MTP</h2>
+<p>The evolution from standalone small models to integrated drafts reflects a recurring question: what useful information from the expensive target can the cheap path reuse?</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Approach</th>
+<th>What gets reused or predicted</th>
+<th>Main design pressure</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Separate draft model</td>
+<td>Tokens from its own autoregressive model</td>
+<td>Small cost versus target-distribution mismatch</td>
+</tr>
+<tr>
+<td>Medusa</td>
+<td>Several future-token heads on target representations</td>
+<td>Candidate structure, tree verification, acceptance policy</td>
+</tr>
+<tr>
+<td>EAGLE</td>
+<td>Target features with token-conditioned feature prediction</td>
+<td>Uncertainty and error accumulation during draft rollout</td>
+</tr>
+<tr>
+<td>EAGLE-3</td>
+<td>Fused target-layer features and direct token prediction</td>
+<td>Training under the recursive conditions encountered at inference</td>
+</tr>
+<tr>
+<td>Joint MTP / shared-layer recursion</td>
+<td>Future-token supervision integrated into training</td>
+<td>Representation benefit, parameter sharing, and deployment reuse</td>
+</tr>
+</tbody>
+</table></div>
+<p>Medusa’s paper includes acceptance schemes with different guarantees; its typical acceptance mode should not inherit the exact-sampling proof by association. EAGLE conditions feature prediction on token information. EAGLE-3 removes the feature-regression constraint, mixes features from multiple target layers, and uses training-time test to reduce the mismatch between training and recursive drafting. <sup class="citation" id="cite-medusa-1"><a href="#ref-medusa" aria-label="Reference 3: Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads">[3]</a></sup> <sup class="citation" id="cite-eagle-1"><a href="#ref-eagle" aria-label="Reference 4: EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty">[4]</a></sup> <sup class="citation" id="cite-eagle3-1"><a href="#ref-eagle3" aria-label="Reference 5: EAGLE-3: Scaling up Inference Acceleration of Large Language Models via Training-Time Test">[5]</a></sup></p>
+<p>EAGLE-3 also changes the draft’s training distribution. At inference, a draft has to live with its own imperfect intermediate states. Training exclusively on clean target states misses that condition, and scaling the same data recipe does not automatically repair the mismatch.</p>
+<p>DeepSeek-V3’s multi-token prediction serves two roles: denser future supervision during pretraining and a possible draft during inference. These are separate benefits. A model may benefit from MTP even if its serving configuration does not use the MTP module. <sup class="citation" id="cite-deepseek-v3-1"><a href="#ref-deepseek-v3" aria-label="Reference 6: DeepSeek-V3 Technical Report">[6]</a></sup></p>
+<p>ERNIE 5.5 Flash Base describes ECHO as an alternative to auxiliary MTP modules. ECHO reuses the backbone’s final layer recursively, sending future-token supervision into shared parameters that can also draft at inference. The important design axis is therefore not simply “how many heads?” but <strong>which parameters receive future supervision, and whether they are reused on the serving path</strong>. <sup class="citation" id="cite-ernie55-1"><a href="#ref-ernie55" aria-label="Reference 7: ERNIE 5.5 Flash Base">[7]</a></sup> <sup class="citation" id="cite-ernie-echo-1"><a href="#ref-ernie-echo" aria-label="Reference 8: ECHO: Efficient Causal Self-Recursion Beyond Auxiliary Multi-Token Prediction">[8]</a></sup></p>
+<h2 id="hardware-regime">Batch size, context length, and hardware utilization</h2>
+<p>At small batch sizes, spare arithmetic can make verification of several positions comparatively cheap. At higher concurrency, the same GPU may already use its compute efficiently through ordinary batching. Extra speculative work can compete with real requests, reduce the effective batch, or worsen queueing. A low-latency win for one user is not automatically a throughput win for a service.</p>
+<p>Large-batch workloads can still be compute-bound or memory-bound. Together AI's 2024 MagicDec analysis shows why long-context KV traffic can remain the bottleneck even at higher throughput, and explores a bounded-context draft to keep proposal cost under control. Batch size, context length, attention design and draft cost must be considered together. Whether speculation helps at high concurrency therefore still needs measurement. <sup class="citation" id="cite-magicdec-blog-1"><a href="#ref-magicdec-blog" aria-label="Reference 9: Speculative decoding for high-throughput long-context inference">[9]</a></sup></p>
+<p>Meta’s Muse Spark Open deployment makes the distinction concrete. Its official guide describes a sparse MoE with large total weights and far fewer active parameters. Activation count affects arithmetic; total weights still affect memory residency. A draft competes with those weights, KV caches, and runtime buffers. <sup class="citation" id="cite-muse-open-1"><a href="#ref-muse-open" aria-label="Reference 10: Muse Spark Open — Meta OSS Cookbook">[10]</a></sup></p>
+<p>The official <code>facebookresearch/sgl-muse-mega</code> repository offers a second instructive example: with the same draft and acceptance length, fused decoder kernels and a combined draft/verify/accept graph still change measured performance substantially. Its quoted results apply to GB300, batch 1, and specified greedy DFlash2 settings. They establish a systems effect under that setup, not a general speedup for all Muse requests. <sup class="citation" id="cite-muse-mega-1"><a href="#ref-muse-mega" aria-label="Reference 11: SGLang Muse Mega">[11]</a></sup></p>
+<p>Accepted length needs to be evaluated alongside the serving trace. The sampler proof establishes a distributional guarantee. It says nothing about a draft fighting with KV cache for memory, a verification kernel wasting a tile, or another request waiting in the queue.</p>
+<h2 id="selection-bias">Selection bias in adaptive verification</h2>
+<p>Adaptive draft length adds a correctness condition. A confidence feature can improve the scheduler’s predictions while changing the distribution that the sampler is supposed to preserve. An adaptive implementation must account for this dependence in its stopping rule.</p>
+<p>vLLM's October 2026 adaptive-verification report fits a small acceptance estimator online and uses calibrated probabilities together with measured cost tables to choose how much draft work to verify. It distinguishes <strong>ranking</strong>—which positions look promising—from <strong>calibration</strong>—whether “80%” actually means about eight in ten. A good ranking alone cannot price the expected progress of a verification batch. <sup class="citation" id="cite-vllm-adaptive-2026-1"><a href="#ref-vllm-adaptive-2026" aria-label="Reference 12: Adaptive Verification Without a Confidence Head">[12]</a></sup></p>
+<p>The estimator’s inputs also need checking. The probability of the <strong>sampled</strong> draft token may look like a useful confidence feature. But selecting proposals based on their sampled identity changes the distribution of the proposals that reach rejection sampling. If the accept/reject step still assumes the original <code>Q</code>, the usual proof no longer applies.</p>
+<p>Here is a separate two-token example. Let <code>P = (0.6, 0.4)</code> and <code>Q = (0.9, 0.1)</code>. Suppose the scheduler verifies a sampled A but trims a sampled B, falling back to one ordinary target draw:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Route</th>
+<th>Probability of route</th>
+<th>Contribution to output A</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Draft A, then normal rejection correction</td>
+<td>0.9</td>
+<td><code>0.9 × (0.6 / 0.9) = 0.60</code></td>
+</tr>
+<tr>
+<td>Draft B, trimmed, then sample from P</td>
+<td>0.1</td>
+<td><code>0.1 × 0.6 = 0.06</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>The output probability of A is <strong>0.66</strong>, not 0.60. Every local step looked plausible; their composition introduced selection bias. This is an arithmetic counterexample, not a measured failure of the shipped implementation. The report rejects such sample-dependent features and instead uses a distribution-level feature, the top-token probability transformed and calibrated by position. <sup class="citation" id="cite-vllm-adaptive-2026-2"><a href="#ref-vllm-adaptive-2026" aria-label="Reference 12: Adaptive Verification Without a Confidence Head">[12]</a></sup></p>
+<p>That does not mean adaptive speculation is inherently inexact. It means any adaptation needs a proof compatible with its actual proposal-selection rule. A distribution-level decision made before drawing the current proposal is different from looking at that proposal and deciding whether it deserves verification. More elaborate selection schemes might be valid with a different correction; they cannot simply reuse the old argument.</p>
+<h2 id="traffic-policy">Adapting speculation to request type and load</h2>
+<p>A serving policy can choose different draft lengths for code completion, open-ended conversation, and tool arguments. It can also choose no speculation when the device is saturated. The optimization target becomes a <strong>policy over traffic and load</strong>, rather than one globally optimal draft model.</p>
+<p>The recent Muse Spark Open integration is a useful concrete case: the serving report separately describes its total weights, active parameters, hybrid KV pattern, and DSpark support. These interact in deployment, but none of those model specifications proves a speedup at a particular concurrency. A million-token context limit and a cheap active path do not eliminate memory pressure. <sup class="citation" id="cite-vllm-muse-2026-1"><a href="#ref-vllm-muse-2026" aria-label="Reference 13: Day 0 support for Muse Spark Open on vLLM">[13]</a></sup></p>
+<p>A fixed policy remains a necessary baseline for evaluating adaptation. Online calibration needs data; a traffic shift can make the estimator stale, and a short job may finish before adaptation pays for itself. For a stable workload, a fixed policy for each request type may be sufficient.</p>
+<p>A controlled comparison could alternate two request distributions while holding the target sampler and service objective fixed. Ordinary decoding, fixed speculation, and adaptive speculation would process the same traffic. Relevant measurements include recovery after a shift, successful requests per GPU-hour, p95 latency, and output-distribution checks. The experiment can test whether adaptive early stopping pays for the controller’s overhead. If a fixed policy matches its performance across both distributions, the simpler implementation is sufficient.</p>
+<h2 id="deployment-checklist">Deployment comparison</h2>
+<p>The comparison requires a fixed checkpoint, precision, sampler, prompt set, output-length policy, and hardware. Context lengths and concurrency should resemble the intended traffic. Changing quantization at the same time may produce a useful deployment, but it leaves the contribution of speculation unresolved.</p>
+<p>Report the stage breakdown alongside end-to-end latency:</p>
+<ul>
+<li>Draft time, verification time, accepted tokens per round, and rejected work.</li>
+<li>Time to first token, token latency, total request latency, and service throughput.</li>
+<li>KV-cache and weight memory, queueing, preemption, and tail latency.</li>
+<li>Acceptance by task, sequence position, and sampling setting.</li>
+</ul>
+<p>A long-context workload can be dominated by prefill, so a faster decode loop may have a modest effect on total request time. Stop tokens, structured decoding, and tool boundaries also need explicit handling. Correct sampling on normal text does not automatically verify every serving feature.</p>
+<p>For correctness, a small vocabulary and a known target distribution permit a meaningful distributional test. For greedy mode, check target-token equivalence under the implementation’s numerical assumptions. For performance, warm up the exact configuration and separate kernel time from end-to-end request time. Report both, and do not summarize every load condition with the best observed multiplier.</p>
+<p>The deployment decision depends on distribution overlap, block-verification cost, and device load. Speculation is useful where the saved target passes exceed its overhead under the required sampler and latency constraints. Ordinary decoding remains appropriate for workloads outside that regime.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-speculative"><a class="ref-title" href="https://arxiv.org/html/2211.17192v2">Fast Inference from Transformers via Speculative Decoding</a> · 2023 <a class="ref-back" href="#cite-speculative-1" aria-label="Back to citation 1.1">↩1</a> <a class="ref-back" href="#cite-speculative-2" aria-label="Back to citation 1.2">↩2</a></li><li id="ref-speculative-deepmind"><a class="ref-title" href="https://arxiv.org/html/2302.01318v1">Accelerating Large Language Model Decoding with Speculative Sampling</a> · 2023 <a class="ref-back" href="#cite-speculative-deepmind-1" aria-label="Back to citation 2.1">↩</a></li><li id="ref-medusa"><a class="ref-title" href="https://arxiv.org/html/2401.10774v3">Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads</a> · 2024 <a class="ref-back" href="#cite-medusa-1" aria-label="Back to citation 3.1">↩</a></li><li id="ref-eagle"><a class="ref-title" href="https://arxiv.org/html/2401.15077v2">EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty</a> · 2024 <a class="ref-back" href="#cite-eagle-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-eagle3"><a class="ref-title" href="https://arxiv.org/html/2503.01840v1">EAGLE-3: Scaling up Inference Acceleration of Large Language Models via Training-Time Test</a> · 2025 <a class="ref-back" href="#cite-eagle3-1" aria-label="Back to citation 5.1">↩</a></li><li id="ref-deepseek-v3"><a class="ref-title" href="https://arxiv.org/html/2412.19437v2">DeepSeek-V3 Technical Report</a> · 2024 <a class="ref-back" href="#cite-deepseek-v3-1" aria-label="Back to citation 6.1">↩</a></li><li id="ref-ernie55"><a class="ref-title" href="https://ernie.baidu.com/release/ernie-5-5-flash-base/">ERNIE 5.5 Flash Base</a> · 2026 <a class="ref-back" href="#cite-ernie55-1" aria-label="Back to citation 7.1">↩</a></li><li id="ref-ernie-echo"><a class="ref-title" href="https://arxiv.org/html/2610.24766v1">ECHO: Efficient Causal Self-Recursion Beyond Auxiliary Multi-Token Prediction</a> · 2026 <a class="ref-back" href="#cite-ernie-echo-1" aria-label="Back to citation 8.1">↩</a></li><li id="ref-magicdec-blog"><a class="ref-title" href="https://www.together.ai/blog/speculative-decoding-for-high-throughput-long-context-inference">Speculative decoding for high-throughput long-context inference</a> · 2024 <a class="ref-back" href="#cite-magicdec-blog-1" aria-label="Back to citation 9.1">↩</a></li><li id="ref-muse-open"><a class="ref-title" href="https://github.com/meta-models/meta-oss-cookbook/tree/main/muse-spark">Muse Spark Open — Meta OSS Cookbook</a> · 2026 <a class="ref-back" href="#cite-muse-open-1" aria-label="Back to citation 10.1">↩</a></li><li id="ref-muse-mega"><a class="ref-title" href="https://github.com/facebookresearch/sgl-muse-mega">SGLang Muse Mega</a> · 2026 <a class="ref-back" href="#cite-muse-mega-1" aria-label="Back to citation 11.1">↩</a></li><li id="ref-vllm-adaptive-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-10-14-adaptive-verification-online-estimator">Adaptive Verification Without a Confidence Head</a> · 2026 <a class="ref-back" href="#cite-vllm-adaptive-2026-1" aria-label="Back to citation 12.1">↩1</a> <a class="ref-back" href="#cite-vllm-adaptive-2026-2" aria-label="Back to citation 12.2">↩2</a></li><li id="ref-vllm-muse-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-10-15-muse-spark-open">Day 0 support for Muse Spark Open on vLLM</a> · 2026 <a class="ref-back" href="#cite-vllm-muse-2026-1" aria-label="Back to citation 13.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="agentic-rl.html"><small>Previous post</small>Agentic RL: Reward Design and Rollout Consistency</a><a href="test-time-compute.html"><small>Next post</small>Test-Time Compute: Search, Verification, and Budget Allocation</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>

@@ -1,0 +1,16 @@
+<section class="experiment" data-demo="architecture" aria-labelledby="architecture-title">
+<span class="evidence-label">存储估算</span>
+<h3 id="architecture-title">激活参数少，不等于常驻权重少。</h3>
+<p class="experiment-intro">示意 MoE：总参数 200B、激活 20B、每个权重 2 字节；32 个并发请求各占 2 GB KV 状态。改变激活量，观察哪些存储仍然存在。</p>
+<div class="experiment-controls">
+<label><span>总参数 <output data-value="total">200B</output></span><input aria-label="总参数量，单位十亿" name="total" type="range" min="100" max="1000" step="50" value="200"></label>
+<label><span>激活参数 <output data-value="active">20B</output></span><input aria-label="激活参数量，单位十亿" name="active" type="range" min="1" max="100" value="20"></label>
+<label><span>每个权重的字节数 <output data-value="bytes">2</output></span><input aria-label="每个权重的字节数" name="bytes" type="range" min="1" max="4" value="2"></label>
+<label><span>并发请求 <output data-value="requests">32</output></span><input aria-label="并发请求数" name="requests" type="range" min="1" max="128" value="32"></label>
+<label><span>每请求 KV 状态 <output data-value="kv">2.00 GB</output></span><input aria-label="每请求 KV 状态，单位十进制 GB" name="kv" type="range" min="0" max="8" step="0.25" value="2"></label>
+</div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="weights">400 GB</strong><span>全部常驻权重</span></div><div><strong data-result="cache">64 GB</strong><span>并发 KV 状态</span></div><div><strong data-result="memory">464 GB</strong><span>以上两项之和</span></div></div>
+<div class="ledger-bar" aria-hidden="true"><span data-bar="weights" style="width:86.2069%"></span><span data-bar="cache" style="width:13.7931%"></span></div>
+<p class="experiment-explanation" data-result="detail">激活参数占比为 10.0%。在本示意中，只改变它不会减少常驻权重存储。</p>
+<p class="experiment-footnote">使用十进制 GB，假设全部权重常驻整个系统。KV 大小是独立输入，不由激活参数推算。未计入量化元数据、激活、工作区、复制与分片开销。这是存储算术，不是延迟或总显存预测；权重卸载会改变假设。</p>
+</section>

@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test-Time Compute：搜索、验证与预算分配 · Shalfun</title><meta name="description" content="八次尝试里有正确答案，不代表最后能选对。多出来的推理预算，究竟应该花在生成、选择还是验证上？"><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/test-time-compute.zh.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/test-time-compute.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/test-time-compute.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/test-time-compute.html"><meta property="og:locale" content="zh_CN"><meta property="og:title" content="Test-Time Compute：搜索、验证与预算分配"><meta property="og:description" content="八次尝试里有正确答案，不代表最后能选对。多出来的推理预算，究竟应该花在生成、选择还是验证上？"><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/test-time-compute.zh.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/test-time-compute.zh.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.zh.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Test-Time Compute：搜索、验证与预算分配", "description": "八次尝试里有正确答案，不代表最后能选对。多出来的推理预算，究竟应该花在生成、选择还是验证上？", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "zh-CN", "mainEntityOfPage": "https://shalfun.github.io/blog/test-time-compute.zh.html", "image": "https://shalfun.github.io/blog/assets/covers/test-time-compute.zh.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">跳到正文</a>
+<nav class="navbar" aria-label="主导航"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog-zh" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog-zh">← Blog</a><nav class="language-switch" aria-label="阅读语言"><a href="test-time-compute.html" lang="en" hreflang="en">EN</a><a href="test-time-compute.zh.html" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a></nav></div>
+<header class="article-header"><h1>Test-Time Compute：搜索、验证与预算分配</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Test-Time Compute Scaling 论文发布">主题日期 <time class="article-date" datetime="2024-08-06">2024.08.06</time></span><span class="article-updated">更新 <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="目录"><p>目录</p><div class="toc">
+<ul>
+<li><a href="#three-directions">深度、宽度与新信息</a></li>
+<li><a href="#selection-gap">pass@N 与最终准确率之间的差距</a></li>
+<li><a href="#stopping-rule">何时停止采样或继续验证</a></li>
+<li><a href="#training-budget">训练决定预算能不能用好</a></li>
+<li><a href="#parallel-agents">并行 agent 的延迟与总计算量</a></li>
+<li><a href="#amortization">什么时候把计算搬回训练</a></li>
+<li><a href="#budget-internalization">Rollout 长度上限对推理行为的影响</a></li>
+<li><a href="#evidence-budget">给工具和独立验证分配多少预算</a></li>
+<li><a href="#evaluation">固定预算下的四组对照</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">回到顶部 ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>目录</summary><div class="toc">
+<ul>
+<li><a href="#three-directions">深度、宽度与新信息</a></li>
+<li><a href="#selection-gap">pass@N 与最终准确率之间的差距</a></li>
+<li><a href="#stopping-rule">何时停止采样或继续验证</a></li>
+<li><a href="#training-budget">训练决定预算能不能用好</a></li>
+<li><a href="#parallel-agents">并行 agent 的延迟与总计算量</a></li>
+<li><a href="#amortization">什么时候把计算搬回训练</a></li>
+<li><a href="#budget-internalization">Rollout 长度上限对推理行为的影响</a></li>
+<li><a href="#evidence-budget">给工具和独立验证分配多少预算</a></li>
+<li><a href="#evaluation">固定预算下的四组对照</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/test-time-compute.zh.svg" alt="串行的起草、检查、修改与测试步骤，对照并行候选路径及其选择器。" width="800" height="420"></figure>
+<p>在独立采样假设下，单次成功率为 0.25，八次尝试中至少包含一个正确答案的概率约为 90%。这是 oracle selection 的上界；最终返回答案的准确率还取决于 selector。对于仓库修改或研究报告，selector 通常拿不到候选的正确性标签。</p>
+<p>测试时计算可以分配给更多候选、更长轨迹，或者更好的验证与选择。预算如何分配，取决于哪一个环节限制了任务成功率。</p>
+<h2 id="three-directions">深度、宽度与新信息</h2>
+<p>推理预算至少可以花在三个方向：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>方向</th>
+<th>操作</th>
+<th>预期作用</th>
+<th>常见失败</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>串行深度</td>
+<td>检查、修改、延长一条轨迹</td>
+<td>解决前后依赖，修复已发现错误</td>
+<td>用更多文字重复同一个假设</td>
+</tr>
+<tr>
+<td>并行宽度</td>
+<td>生成多个候选轨迹</td>
+<td>探索不同假设或解法</td>
+<td>错误高度相关，选择器不可靠</td>
+</tr>
+<tr>
+<td>外部证据</td>
+<td>搜索、执行代码、检查文件、调用工具</td>
+<td>获得当前上下文没有的信息</td>
+<td>来源不佳、工具出错、观察无关</td>
+</tr>
+</tbody>
+</table></div>
+<p>三者可以组合。代码 agent 可以生成两套设计，分别运行测试，再修改更有希望的一套。测试可以提供生成时没有的新反馈，例如一条具体的失败用例。</p>
+<p>关于 compute-optimal scaling 的研究发现，最优策略依赖问题难度与可用预算。它没有证明推理计算能普遍替代更强的预训练模型，尤其不能外推到最难的任务。<sup class="citation" id="cite-test-compute-1"><a href="#ref-test-compute" aria-label="参考文献 1: Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters">[1]</a></sup></p>
+<p>边界并不难理解：如果基础策略几乎从不产生一个必要概念，反复采样同一策略也未必能高效发现它。增加尝试可以发挥已有能力，但不能假设它会自动补齐缺失知识。</p>
+<h2 id="selection-gap">pass@N 与最终准确率之间的差距</h2>
+<p>假设候选独立同分布，每条正确概率为 <code>p</code>。一个知道哪些答案正确的 oracle，成功概率为：</p>
+<div class="math-block">P_{\mathrm{oracle}}(N)=1-(1-p)^N.</div>
+
+<p>设 <code>q(N)</code> 为<strong>至少已有一个正确候选时</strong>，系统选中正确答案的条件概率。如果最终返回的是候选之一，那么实际交付成功率为：</p>
+<div class="math-block">P_{\mathrm{delivered}}(N)=q(N)\,[1-(1-p)^N].</div>
+
+<p>这个分解把选择问题单独摆出来。当 <code>p = 0.25</code>、<code>N = 8</code> 时，oracle 机会约为 90.0%；但若条件选择率只有 75%，交付准确率就只有约 67.5%。</p>
+<section class="experiment" data-demo="compute" aria-labelledby="compute-title">
+<span class="evidence-label">理想上界</span>
+<h3 id="compute-title">多采样，不等于能选对。</h3>
+<p class="experiment-intro">在独立同分布假设下，至少出现一个正确答案的概率是 1 − (1 − p)ᴺ。真实系统还要从候选中认出正确答案。</p>
+<div class="experiment-controls"><label><span>单次成功率 p <output data-value="p">25%</output></span><input aria-label="单次成功率" name="p" type="range" min="0" max="100" value="25"></label><label><span>候选数量 N <output data-value="n">8</output></span><input aria-label="候选数量" name="n" type="range" min="1" max="32" value="8"></label><label><span>有正确答案时选对的概率 q <output data-value="q">75%</output></span><input aria-label="选择器条件成功率" name="q" type="range" min="0" max="100" value="75"></label></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="oracle">90.0%</strong><span>至少有一个正确答案</span></div><div><strong data-result="selected">67.5%</strong><span>假设选择器后的成功率</span></div><div><strong data-result="marginal">2.5%</strong><span>再加一个候选的理想增益</span></div></div>
+<p class="experiment-footnote">q 是教学参数，假设它不随 N 变化；实际评估须测量 q(N)，且候选往往相关。这里没有声称“多采样一定变好”，也没有把 pass@N 当作一次交付的正确率。</p>
+</section>
+
+<p>真实候选往往相关，<code>q</code> 也会随 <code>N</code> 改变。假如验证器偶尔会奖励一份写得漂亮但错误的答案，候选池越大，就越有机会遇到它。优化最大验证分数，会放大验证器的错误。因此，更多生成可能带来递减收益，甚至让最终选择变差。</p>
+<p>Self-consistency 对不同推理路径的最终答案做聚合，适合正确路径更容易汇聚、错误路径更容易分散的情况。但共同的误解也可能让每个候选都给同一个错误答案投票。过程监督通过检查中间步骤提供另一类选择证据，不过数学步骤验证器不自动等于任意 agent 动作的可靠评分器。<sup class="citation" id="cite-self-consistency-1"><a href="#ref-self-consistency" aria-label="参考文献 2: Self-Consistency Improves Chain of Thought Reasoning in Language Models">[2]</a></sup> <sup class="citation" id="cite-process-supervision-1"><a href="#ref-process-supervision" aria-label="参考文献 3: Let’s Verify Step by Step">[3]</a></sup></p>
+<p>pass@N 与最终答案准确率之间的差距，衡量了生成成功却选择失败的程度。差距较大时，可以在相同预算下比较增加采样与改进 selector 的收益。</p>
+<h2 id="stopping-rule">何时停止采样或继续验证</h2>
+<p>独立候选模型中，第 <code>N + 1</code> 条候选新增的 oracle 成功概率为：</p>
+<div class="math-block">\Delta_N=p(1-p)^N.</div>
+
+<p>在 <code>p = 0.25</code> 时，已有八条候选后，第九条只增加约 2.50 个百分点的理想机会。若选择不完美，实际交付收益更低。价值还与任务后果有关：重要决策上，小幅改善可能值得昂贵检查；普通改写任务上，同样操作可能浪费。</p>
+<p>一个有用的概念控制器会比较期望收益与成本：</p>
+<div class="math-block">\text{continue if }\quad
+\mathbb E[\Delta U\mid h,\text{next operation}]&gt;\lambda\,\Delta C.</div>
+
+<p>不等式很容易写，难的是估计左边。失败测试、没解开的矛盾、不同方法的分歧、检索缺口，都能给 controller 一些依据。连续几次操作什么也没改变，同样是信息。这些信号可以对照结果做校准；模型单独给出“90% 置信度”，还不能提供这样的依据。</p>
+<p>串行推理的进展，可以是排除一个假设或发现一个反例，而不是增加字数。停止策略应区分“任务已解决”“再检查一次有价值”和“当前策略卡住了”。有时下一步该调用工具，有时该换模型，或索取缺失信息。</p>
+<p>搜索前还要预留验证和整合的预算。如果生成候选用完了所有 token，最后可能只得到一个没测过的 patch，或尚未整理成报告的材料。</p>
+<h2 id="training-budget">训练决定预算能不能用好</h2>
+<p>推理控制并不独立于训练。DeepSeek-R1 用可验证奖励与多阶段流程学习推理行为；Kimi k1.5 探索长上下文 RL 与 long-to-short 迁移。它们支持的是“模型可以学会如何使用推理轨迹”，而不是“随便多给 token 就自动变好”。<sup class="citation" id="cite-deepseek-r1-1"><a href="#ref-deepseek-r1" aria-label="参考文献 4: DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning">[4]</a></sup> <sup class="citation" id="cite-kimi15-1"><a href="#ref-kimi15" aria-label="参考文献 5: Kimi k1.5: Scaling Reinforcement Learning with LLMs">[5]</a></sup></p>
+<p>s1 将小规模精选监督数据与 budget forcing 结合。追加 “Wait” 一类继续提示，是其训练设置中的方法，不是把同样提示加到任意模型、任意任务上都可靠改善的证据。Gemini 2.5 同样描述了经过 RL 训练、支持预算控制的思考能力。<sup class="citation" id="cite-s1-1"><a href="#ref-s1" aria-label="参考文献 6: s1: Simple test-time scaling">[6]</a></sup> <sup class="citation" id="cite-gemini25-1"><a href="#ref-gemini25" aria-label="参考文献 7: Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities">[7]</a></sup></p>
+<p>OpenAI 的 GPT-5 系统卡特别适合区分抽象层次：它描述的统一产品包含快速模型、推理模型与路由器，Pro 设置还使用并行测试时计算。统一界面不证明所有模式都是同一张网络。后来的 GPT-6.2 系统卡继续描述 RL 推理训练，但未披露完整私有优化器或架构。<sup class="citation" id="cite-gpt5-1"><a href="#ref-gpt5" aria-label="参考文献 8: GPT-5 System Card">[8]</a></sup> <sup class="citation" id="cite-gpt6-1"><a href="#ref-gpt6" aria-label="参考文献 9: GPT-6.2 System Card">[9]</a></sup></p>
+<p>Kimi K3 将 effort 纳入专家划分：三个宽领域与三档 effort 交叉，形成九个专家，再做 on-policy 整合。这引出一个重要设计问题：低与高 effort 只是同一种行为被截断在不同位置，还是训练已经教会它们以不同方式花预算？报告提供了一种明确答案，但不能代表其他厂商。<sup class="citation" id="cite-kimi3-1"><a href="#ref-kimi3" aria-label="参考文献 10: Kimi K3 Technical Report">[10]</a></sup></p>
+<h2 id="parallel-agents">并行 agent 的延迟与总计算量</h2>
+<p>并行对墙钟时间和总计算量的影响不同。对 <code>K</code> 个独立执行者：</p>
+<div class="math-block">T_{\mathrm{parallel}}\approx\max_i T_i+T_{\mathrm{coord}},\qquad
+C_{\mathrm{total}}=\sum_i C_i+C_{\mathrm{coord}}.</div>
+
+<p>四个执行者各用 20 秒，加上 10 秒协调，可以在约 30 秒完成，而不是串行的 80 秒；但包括协调在内，总消耗约 90 个执行者秒。这是调度例子，不是某个模型的测量。资源竞争、慢任务与依赖链，都可能抵消时延收益。</p>
+<p>Kimi K2.5 的 PARL 冻结子 agent、优化编排器，明确处理关键路径效率。Meta 的 Muse Spark 发布文也在产品层面描述并行子 agent。前者披露训练构造，后者说明产品行为，不能据此认为两者使用同一种优化器。<sup class="citation" id="cite-kimi25-1"><a href="#ref-kimi25" aria-label="参考文献 11: Kimi K2.5: Visual Agentic Intelligence">[11]</a></sup> <sup class="citation" id="cite-muse-spark-1"><a href="#ref-muse-spark" aria-label="参考文献 12: Introducing Muse Spark: MSL’s First Model, Purpose-Built to Prioritize People">[12]</a></sup></p>
+<p>当子任务有可分离证据或独立检查方式时，拆分最有价值。让四个相同 agent 从同一前提出发解同一道题，可能得到四个高度相关的错误答案。让一个推导、一个测边界、一个查原始来源，才可能产生不同证据——但这种收益依然需要测量。</p>
+<p>协调者也可能成为瓶颈：压缩执行者输出时丢失关键限制，合并互不兼容的假设，或在不查出处的情况下接受一个漂亮答案。整合步骤和执行者一样，都值得分配预算和单独评估。</p>
+<h2 id="amortization">什么时候把计算搬回训练</h2>
+<p>昂贵推理适合稀少而困难的任务。对重复负载，每次重新发现同样的策略会逐渐显得浪费。蒸馏可以把一部分成本搬到前期学习。</p>
+<p>设蒸馏与验证成本为 <code>D</code>，昂贵推理每请求成本为 <code>Ct</code>，学生成本为 <code>Cs</code>。忽略维护，并假设质量达到可接受的一致水平，简单盈亏平衡请求数为：</p>
+<div class="math-block">N_{\mathrm{break-even}}&gt;\frac{D}{C_t-C_s}.</div>
+
+<p>难点正在质量假设。便宜学生可能丢掉罕见推理行为，流量可能漂移，教师错误也可能被复制。需要保留困难评测集，并在学生实际部署预算下验收。</p>
+<p>Kimi k1.5 的 long-to-short 与 DeepSeek-R1 蒸馏模型展示了这个方向；DeepSeek-V4 的最终多教师 on-policy 蒸馏则是另一种更丰富的整合设置。它们支持有用行为可以迁移，不证明全部搜索都能无损压缩。<sup class="citation" id="cite-kimi15-2"><a href="#ref-kimi15" aria-label="参考文献 5: Kimi k1.5: Scaling Reinforcement Learning with LLMs">[5]</a></sup> <sup class="citation" id="cite-deepseek-r1-2"><a href="#ref-deepseek-r1" aria-label="参考文献 4: DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning">[4]</a></sup> <sup class="citation" id="cite-deepseek-v4-1"><a href="#ref-deepseek-v4" aria-label="参考文献 13: DeepSeek-V4 Technical Report">[13]</a></sup></p>
+<p>训练与推理预算可以通过这种方式联系起来：先付钱发现策略，再用验过的结果训练便宜策略，把昂贵路径留给学生还应付不了的情况。流量和质量要求一变，这笔 break-even 账也要重算。</p>
+<h2 id="budget-internalization">Rollout 长度上限对推理行为的影响</h2>
+<p>Rollout 长度上限也会影响模型学到的停止行为。模型可能习惯在这个长度内结束，即使测试时增加预算本来可以继续改善答案。</p>
+<p>2026 年 11 月的 <em>Budget Internalization</em> 预印本，为“更好的推理 checkpoint”提供了很有用的反例。在其测试的小模型与任务上，固定预算 RLVR 能提高训练上限附近的性能，却可能在更大评测预算下，相对基础模型出现排名反转。截断与 SFT 对照提示：被截断的训练轨迹本身就重要，问题不只在某个 RL 目标。这值得在新模型上检验，而不能直接说所有前沿 checkpoint 都如此。<sup class="citation" id="cite-budget-internalization-2026-1"><a href="#ref-budget-internalization-2026" aria-label="参考文献 14: Budget Internalization: Fixed-Budget RLVR Trades Test-Time Scaling for In-Budget Accuracy">[14]</a></sup></p>
+<p>工程含义是：<code>4K 下准确率高</code> 与 <code>能用好 64K</code> 是两个属性。团队可能成功优化前者，同时损害后者。只报一个预算，就隐藏了这笔取舍。effort 控制只有在训练使不同计算量都能发挥作用时才有意义。Raschka 的技术讨论列举了预算条件化训练的可能机制，也明确区分开放示例与对闭源系统的猜测；这个区别需要保留。<sup class="citation" id="cite-raschka-effort-2026-1"><a href="#ref-raschka-effort-2026" aria-label="参考文献 15: Controlling Reasoning Effort in LLMs">[15]</a></sup></p>
+<p>可控的比较至少需要三条曲线：基础模型、固定上限后训练、按预算分布训练。保持任务划分与选择方法一致，同时报告实际消耗与允许消耗的 token。一个允许生成 64K、却总在 4K 附近停止的模型，并没有真正获得 64K 的有效推理计算。</p>
+<p>服务有硬延迟期限时，在期限附近专门优化可能更合适，即使它牺牲了更大预算下的效果。这是特定运行点的改进，仍然需要完整的预算—效果曲线来描述取舍。</p>
+<h2 id="evidence-budget">给工具和独立验证分配多少预算</h2>
+<p>设想总计算预算为 100 单位。基线花 90 单位生成候选，再花 10 单位让评委阅读解释；第二个系统花 60 单位生成，40 单位检查最终产物。后者不一定更好，但它检查的是实际产物，能提供仅阅读候选解释得不到的反馈。</p>
+<p>近期 <em>Agent-as-a-Verifier</em> 通过主张、检查义务与证据证书把这一点显式化：验证器先重建什么条件才能证明任务完成，再检查实际交付状态。论文也明确指出，它 <strong>不是端到端证明系统</strong>，语义拆解与证据选择仍由模型参与。证书的价值，只能覆盖其检查实际支持的主张。<sup class="citation" id="cite-agent-verifier-2026-1"><a href="#ref-agent-verifier-2026" aria-label="参考文献 16: Agent-as-a-Verifier: From Scores to Evidence forGeneral Verification">[16]</a></sup></p>
+<p>由此可以分工：容易证伪的主张用廉价检查，行为用执行验证，缺失事实用独立检索。只有当更长解释可能改变假设或检查方式时，才继续生成。如果候选错误高度相关，验证一个共同前提，可能比再采样二十种措辞更值。</p>
+<p>自博弈还增加了一种选择。<em>Test-Time Self-Play</em> 在执行环境提供反馈的前提下，用围绕目标题的练习训练出题者和解题者。“无需验证器”指的是不需要目标题的验证器，合成练习循环仍依赖反馈。它还会更新权重，因此总成本也不只是输出 token。其覆盖率限制与收益同样有启发：如果生成所需解法的初始概率接近零，任务仍很困难。<sup class="citation" id="cite-ttsp-2026-1"><a href="#ref-ttsp-2026" aria-label="参考文献 17: Test-Time Self-Play: Scaling without a Verifier">[17]</a></sup></p>
+<p>一个值得验证的假设是：长任务可以受益于在提出方案、验证、练习和整理状态之间动态分配预算。这个想法必须打过“直接延长串行推理”的 baseline。两边都需要计入工具 CPU、verifier 调用和权重更新；不然所谓分配得更好，可能只是账单更大。</p>
+<h2 id="evaluation">固定预算下的四组对照</h2>
+<p>最小对照可以包含四组：一次回答、一条更长轨迹、多候选加固定 selector，以及能把一部分预算交给工具的策略。它们面对同一 held-out 任务集，明确上下文、输出、权限和重试限制。总成本尽量对齐，墙钟时间单独画；跨模型的相同 token 数，买不到相同 FLOPs 或费用。</p>
+<p>画出实际交付成功率随总成本和时延的曲线。只有在真值允许时才加入 oracle 成功率，把选择缺口显示出来。对 agent，要检查最终状态或产物；重复运行，区分“能成功”与“可靠地成功”，对应 agent 评测强调的 pass@k 与 pass^k 区别。<sup class="citation" id="cite-anthropic-evals-1"><a href="#ref-anthropic-evals" aria-label="参考文献 18: Demystifying evals for AI agents">[18]</a></sup></p>
+<p>还应按难度与错误类型拆开结果：简单任务可能立即饱和，中等任务受益于搜索与修订，极难任务则可能需要更强模型或新信息。一个总平均值会隐藏三种区间，并为大多数用户推荐错误预算。</p>
+<p>对开头的例子，可以比较改进 selector 与增加第九次采样的收益，以判断瓶颈在选择还是覆盖。其他任务可能更适合增加一次测试或查询独立来源。这些方案需要对齐成本，并计入验证最终答案的开销。</p><section class="references" aria-labelledby="references"><h2 id="references">参考文献</h2><ol><li id="ref-test-compute"><a class="ref-title" href="https://arxiv.org/html/2408.03314v1">Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters</a> · 2024 <a class="ref-back" href="#cite-test-compute-1" aria-label="返回正文引用 1.1">↩</a></li><li id="ref-self-consistency"><a class="ref-title" href="https://arxiv.org/html/2203.11171v4">Self-Consistency Improves Chain of Thought Reasoning in Language Models</a> · 2022 <a class="ref-back" href="#cite-self-consistency-1" aria-label="返回正文引用 2.1">↩</a></li><li id="ref-process-supervision"><a class="ref-title" href="https://arxiv.org/html/2305.20050v1">Let’s Verify Step by Step</a> · 2023 <a class="ref-back" href="#cite-process-supervision-1" aria-label="返回正文引用 3.1">↩</a></li><li id="ref-deepseek-r1"><a class="ref-title" href="https://arxiv.org/html/2501.12948v1">DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning</a> · 2025 <a class="ref-back" href="#cite-deepseek-r1-1" aria-label="返回正文引用 4.1">↩1</a> <a class="ref-back" href="#cite-deepseek-r1-2" aria-label="返回正文引用 4.2">↩2</a></li><li id="ref-kimi15"><a class="ref-title" href="https://arxiv.org/html/2501.12599v1">Kimi k1.5: Scaling Reinforcement Learning with LLMs</a> · 2025 <a class="ref-back" href="#cite-kimi15-1" aria-label="返回正文引用 5.1">↩1</a> <a class="ref-back" href="#cite-kimi15-2" aria-label="返回正文引用 5.2">↩2</a></li><li id="ref-s1"><a class="ref-title" href="https://arxiv.org/html/2501.19393v1">s1: Simple test-time scaling</a> · 2025 <a class="ref-back" href="#cite-s1-1" aria-label="返回正文引用 6.1">↩</a></li><li id="ref-gemini25"><a class="ref-title" href="https://arxiv.org/html/2507.06261v1">Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities</a> · 2025 <a class="ref-back" href="#cite-gemini25-1" aria-label="返回正文引用 7.1">↩</a></li><li id="ref-gpt5"><a class="ref-title" href="https://deploymentsafety.openai.com/gpt-5">GPT-5 System Card</a> · 2025 <a class="ref-back" href="#cite-gpt5-1" aria-label="返回正文引用 8.1">↩</a></li><li id="ref-gpt6"><a class="ref-title" href="https://deploymentsafety.openai.com/gpt-6-2-astra-sol">GPT-6.2 System Card</a> · 2026 <a class="ref-back" href="#cite-gpt6-1" aria-label="返回正文引用 9.1">↩</a></li><li id="ref-kimi3"><a class="ref-title" href="https://arxiv.org/html/2607.24653v1">Kimi K3 Technical Report</a> · 2026 <a class="ref-back" href="#cite-kimi3-1" aria-label="返回正文引用 10.1">↩</a></li><li id="ref-kimi25"><a class="ref-title" href="https://raw.githubusercontent.com/MoonshotAI/Kimi-K2.5/master/tech_report.pdf">Kimi K2.5: Visual Agentic Intelligence</a> · 2026 <a class="ref-back" href="#cite-kimi25-1" aria-label="返回正文引用 11.1">↩</a></li><li id="ref-muse-spark"><a class="ref-title" href="https://about.fb.com/news/2026/04/introducing-muse-spark-meta-superintelligence-labs/">Introducing Muse Spark: MSL’s First Model, Purpose-Built to Prioritize People</a> · 2026 <a class="ref-back" href="#cite-muse-spark-1" aria-label="返回正文引用 12.1">↩</a></li><li id="ref-deepseek-v4"><a class="ref-title" href="https://arxiv.org/html/2606.19348v1">DeepSeek-V4 Technical Report</a> · 2026 <a class="ref-back" href="#cite-deepseek-v4-1" aria-label="返回正文引用 13.1">↩</a></li><li id="ref-budget-internalization-2026"><a class="ref-title" href="https://arxiv.org/html/2611.26172v1">Budget Internalization: Fixed-Budget RLVR Trades Test-Time Scaling for In-Budget Accuracy</a> · 2026 <a class="ref-back" href="#cite-budget-internalization-2026-1" aria-label="返回正文引用 14.1">↩</a></li><li id="ref-raschka-effort-2026"><a class="ref-title" href="https://magazine.sebastianraschka.com/p/controlling-reasoning-effort-in-llms">Controlling Reasoning Effort in LLMs</a> · 2026 <a class="ref-back" href="#cite-raschka-effort-2026-1" aria-label="返回正文引用 15.1">↩</a></li><li id="ref-agent-verifier-2026"><a class="ref-title" href="https://arxiv.org/html/2611.34132v1">Agent-as-a-Verifier: From Scores to Evidence forGeneral Verification</a> · 2026 <a class="ref-back" href="#cite-agent-verifier-2026-1" aria-label="返回正文引用 16.1">↩</a></li><li id="ref-ttsp-2026"><a class="ref-title" href="https://arxiv.org/html/2611.07367v1">Test-Time Self-Play: Scaling without a Verifier</a> · 2026 <a class="ref-back" href="#cite-ttsp-2026-1" aria-label="返回正文引用 17.1">↩</a></li><li id="ref-anthropic-evals"><a class="ref-title" href="https://www.anthropic.com/research/demystifying-evals-for-ai-agents">Demystifying evals for AI agents</a> · 2026 <a class="ref-back" href="#cite-anthropic-evals-1" aria-label="返回正文引用 18.1">↩</a></li></ol></section><nav class="article-end" aria-label="更多文章"><a href="speculative-decoding.zh.html"><small>上一篇</small>投机解码：采样正确性与推理成本</a><a href="native-multimodal.zh.html"><small>下一篇</small>原生多模态：表示、训练目标与路由</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.zh.xml">RSS</a></footer></body></html>

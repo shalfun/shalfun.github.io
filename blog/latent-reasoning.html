@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Latent Reasoning: Supervision, Recurrent Updates, and Inference Cost · Shalfun</title><meta name="description" content="Coconut, CODI, Soft Thinking, and recurrent depth carry intermediate computation differently. A comparison of their supervision, gradient flow, stopping criteria, and inference cost."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/latent-reasoning.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/latent-reasoning.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/latent-reasoning.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/latent-reasoning.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="Latent Reasoning: Supervision, Recurrent Updates, and Inference Cost"><meta property="og:description" content="Coconut, CODI, Soft Thinking, and recurrent depth carry intermediate computation differently. A comparison of their supervision, gradient flow, stopping criteria, and inference cost."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/latent-reasoning.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/latent-reasoning.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/compute-models.js"></script><script defer src="assets/compute-widgets.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Latent Reasoning: Supervision, Recurrent Updates, and Inference Cost", "description": "Coconut, CODI, Soft Thinking, and recurrent depth carry intermediate computation differently. A comparison of their supervision, gradient flow, stopping criteria, and inference cost.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/latent-reasoning.html", "image": "https://shalfun.github.io/blog/assets/covers/latent-reasoning.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="latent-reasoning.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="latent-reasoning.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>Latent Reasoning: Supervision, Recurrent Updates, and Inference Cost</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Coconut paper">Topic date <time class="article-date" datetime="2024-12-09">2024.12.09</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#map">Types of latent reasoning</a></li>
+<li><a href="#coconut">Coconut: hidden-state feedback and curriculum</a></li>
+<li><a href="#codi">CODI: hidden-state alignment at the answer boundary</a></li>
+<li><a href="#soft">Soft Thinking: embedding mixtures and top-1 dominance</a></li>
+<li><a href="#loops">Stability and stopping in recurrent updates</a></li>
+<li><a href="#implementation">Feedback, masking, and gradient flow</a></li>
+<li><a href="#cost">Total cost of prefill, latent steps, and answer generation</a></li>
+<li><a href="#experiment">A controlled comparison</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#map">Types of latent reasoning</a></li>
+<li><a href="#coconut">Coconut: hidden-state feedback and curriculum</a></li>
+<li><a href="#codi">CODI: hidden-state alignment at the answer boundary</a></li>
+<li><a href="#soft">Soft Thinking: embedding mixtures and top-1 dominance</a></li>
+<li><a href="#loops">Stability and stopping in recurrent updates</a></li>
+<li><a href="#implementation">Feedback, masking, and gradient flow</a></li>
+<li><a href="#cost">Total cost of prefill, latent steps, and answer generation</a></li>
+<li><a href="#experiment">A controlled comparison</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/latent-reasoning.svg" alt="Three reasoning paths: discrete tokens, continuous state feedback, and repeated shared layers, each with its own computation and state." width="800" height="420"></figure>
+<p>Latent reasoning covers several feedback mechanisms: passing a hidden vector to the next position, feeding back a mixture of token embeddings, or applying shared layers repeatedly. A textual scratchpad hidden by the interface still uses discrete tokens and belongs to a different category.</p>
+<p>Coconut, CODI, Soft Thinking, and recurrent-depth models provide concrete ways to examine supervision of the feedback path, stability under repeated updates, and the cost of serial computation. The <a href="looped-transformers.html">Looped Transformers essay</a> takes the recurrent-depth cost calculation further.</p>
+<h2 id="map">Types of latent reasoning</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Family</th>
+<th>What passes between reasoning steps</th>
+<th>What adds computation</th>
+<th>Main constraint</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hidden textual reasoning</td>
+<td>Discrete token IDs, even when the text is not displayed</td>
+<td>Autoregressive token generation</td>
+<td>Text length, sampling, and growing KV</td>
+</tr>
+<tr>
+<td>Continuous sequence reasoning</td>
+<td>A hidden vector or a mixture of vocabulary embeddings</td>
+<td>Additional, causally dependent sequence positions</td>
+<td>Training the feedback interface; sequential execution</td>
+</tr>
+<tr>
+<td>Recurrent depth</td>
+<td>A hidden state revisited by shared layers</td>
+<td>More layer executions at a sequence position</td>
+<td>Stability, state per recurrence, and depth scheduling</td>
+</tr>
+<tr>
+<td>Internalized CoT / extra workspace</td>
+<td>Reasoning learned into ordinary states, or fixed pause/filler positions</td>
+<td>Sometimes extra workspace, sometimes no extra inference step</td>
+<td>Whether the learned algorithm generalizes beyond the training distribution</td>
+</tr>
+</tbody>
+</table></div>
+<p>Quiet-STaR learns <strong>discrete rationales</strong> that help predict subsequent text, using parallelized rationale sampling, a mixing head, and REINFORCE. Its “internal thoughts” are not continuous-vector feedback. Pause-token work instead adds learned workspace tokens during training; simply inserting a pause into a model that was never trained to use it is a different experiment. <sup class="citation" id="cite-quiet-star-1"><a href="#ref-quiet-star" aria-label="Reference 1: Quiet-STaR: Language Models Can Teach Themselves to Think Before Speaking">[1]</a></sup> <sup class="citation" id="cite-pause-tokens-1"><a href="#ref-pause-tokens" aria-label="Reference 2: Think before you speak:Training Language Models With Pause Tokens">[2]</a></sup></p>
+<p>These mechanisms can be combined: a looped model can emit explicit CoT, and continuous thoughts could run through a recurrent core. Comparing their steps requires accounting for the operations and state dependencies each step executes.</p>
+<h2 id="coconut">Coconut: hidden-state feedback and curriculum</h2>
+<p>In ordinary autoregressive reasoning, the last hidden state becomes vocabulary logits, a token is selected, and its embedding becomes the next input. Coconut removes that discrete interface during a designated latent interval:</p>
+<div class="math-block">z_{t+1}=h_{\theta}(x,z_{1:t}),\qquad e_{t+1}=z_{t+1}.</div>
+
+<p>This is schematic: the base model, positions, attention mask, and cache still define the actual transition. The final hidden state has passed through the model's final normalization. It is not an arbitrary vector sampled from “semantic space.”</p>
+<p>Training uses a staged <strong>curriculum</strong>. Begin with explicit CoT supervision. In later stages, replace initial reasoning steps with continuous thoughts, and apply cross-entropy to the remaining textual continuation and answer. Mask the question and latent positions. The objective encourages a latent state useful for the future; it does not require a literal compression of each removed sentence. The paper also resets optimizer state between stages—part of that recipe, not a universal optimizer rule. <sup class="citation" id="cite-coconut-1"><a href="#ref-coconut" aria-label="Reference 3: Training Large Language Models to Reason in a Continuous Latent Space">[3]</a></sup></p>
+<p>The reported comparisons depend on the model and dataset. In the GPT-2-based Table 1, Coconut reaches <strong>34.1% on GSM8K</strong>, versus <strong>42.9% for explicit CoT</strong> and <strong>16.5% for no-CoT</strong>. On ProsQA, it reaches <strong>97.0% versus 77.5% for CoT</strong>, but iCoT reaches <strong>98.2%</strong>. Removing the curriculum gives <strong>14.4% on GSM8K</strong>. These comparisons support latent computation and training guidance; they do not establish universal superiority to textual reasoning.</p>
+<p>ProsQA’s graph structure makes the search interpretation inspectable. Coconut’s probes suggest that alternatives can remain available before commitment. Extending this explanation to a new task requires testing whether the same mechanism persists; the probes do not establish breadth-first search over arbitrary programs.</p>
+<h2 id="codi">CODI: hidden-state alignment at the answer boundary</h2>
+<p>CODI supplies supervision for latent states without assigning each thought a target token. One shared model performs an explicit teacher task and a latent student task. The student learns answer prediction; the teacher learns CoT; an additional loss aligns their hidden states at an answer-boundary token. Teacher features are stop-gradient targets. The paper uses layerwise normalization of the alignment loss and an MLP with layer normalization on the feedback path. <sup class="citation" id="cite-codi-1"><a href="#ref-codi" aria-label="Reference 4: CODI: Compressing Chain-of-Thought into Continuous Space via Self-Distillation">[4]</a></sup></p>
+<p>A schematic objective is:</p>
+<div class="math-block">\mathcal L=\alpha\mathcal L_{\mathrm{teacher}}
++\beta\mathcal L_{\mathrm{answer}}
++\gamma\sum_{\ell}\left\|
+\operatorname{sg}(\bar h_{\mathrm{teacher}}^\ell)
+-\bar h_{\mathrm{student}}^\ell
+\right\|_1.</div>
+
+<p>Two implementation details need attention. First, alignment occurs at corresponding functional boundaries, not arbitrary equal sequence indices: teacher and student prefixes have different lengths. Second, the paper removes the final CoT step that directly supplies the answer, reducing a shortcut in the teacher representation. Otherwise, the student may learn to copy an answer from the teacher representation without learning the required reasoning.</p>
+<p>CODI reports near-explicit-CoT accuracy on GSM8K at GPT-2 scale, with a different outcome at Llama-1B scale. Its reported <strong>2.7× and 5.9×</strong> inference speedups concern compact and verbose CoT datasets, respectively, measured at <strong>batch one on an A100</strong>. These are more informative than token-compression ratios alone, but remain specific experiments. Its OOD table also shows Llama-1B CODI below explicit CoT on SVAMP, GSM-Hard, and MultiArith.</p>
+<p>CODI’s training recipe specifies what the answer needs from the latent prefix and supervises that interface. Simply removing the rationale and keeping answer loss asks the model to discover much more of the representation on its own.</p>
+<h2 id="soft">Soft Thinking: embedding mixtures and top-1 dominance</h2>
+<p>Soft Thinking uses another feedback path:</p>
+<div class="math-block">p_t=\operatorname{softmax}(W h_t/\tau),\qquad
+e_{t+1}=\sum_{v\in V}p_t(v)E_v.</div>
+
+<p>It retains the vocabulary projection and creates an embedding mixture instead of choosing one token. This constrains feedback to the convex hull of token embeddings, unlike unrestricted hidden-state feedback. The original method is training-free and adds a “Cold Stop” mechanism to limit degeneration; its own discussion recognizes that mixed embeddings create an inference distribution shift. <sup class="citation" id="cite-soft-thinking-1"><a href="#ref-soft-thinking" aria-label="Reference 5: Soft Thinking : Unlocking the Reasoning Potential of LLMs in Continuous Concept Space">[5]</a></sup></p>
+<p>The claim that a mixture preserves multiple meanings needs a second argument: does the next nonlinear computation actually preserve and use those alternatives? Generally,</p>
+<div class="math-block">f\!\left(\sum_v p_vE_v\right)\ne \sum_v p_v f(E_v).</div>
+
+<p>Nor is the embedding map generally an invertible encoding of an entire vocabulary distribution. A compact vector is not an explicit collection of independently evolving branches.</p>
+<p>The follow-up <em>LLMs are Single-threaded Reasoners</em> finds top-one dominance in its tested Soft Thinking settings. It compares soft-input predictions with predictions from the top-one and top-two tokens, and introduces controlled stochasticity to counter a greedy feedback effect. This challenges automatic “parallel search” explanations; it does not invalidate all forms of trained latent reasoning. <sup class="citation" id="cite-soft-single-thread-1"><a href="#ref-soft-single-thread" aria-label="Reference 6: LLMs are Single-threaded Reasoners: Demystifying the Working Mechanism of Soft Thinking">[6]</a></sup></p>
+<p>DLaR, a November 2026 preprint, takes stochastic exploration further by adapting perturbation strength across latent steps and training progress in a GRPO-based setup. Its reported evaluations are on small Llama/Qwen backbones and mathematical tasks. This requires distinguishing <strong>representational breadth from exploration diversity</strong>. <sup class="citation" id="cite-dlar-2026-1"><a href="#ref-dlar-2026" aria-label="Reference 7: DLaR: Dynamic Stochasticity Control for Latent Reasoning in Large Language Models">[7]</a></sup></p>
+<p>Adding RL requires an explicit definition of the stochastic policy. If the state update is deterministic, the LM head’s categorical probability cannot be treated as the vector’s sampling probability. The noise distribution, reparameterization, rollout probability, and importance ratio need to describe the executed path. This is a substantive change to a token-level GRPO implementation, not just a new input type.</p>
+<h2 id="loops">Stability and stopping in recurrent updates</h2>
+<p>Recurrent-depth models reuse a core:</p>
+<div class="math-block">h^{r+1}=g_\theta(h^r,x),\qquad y=f_{\mathrm{out}}(h^R).</div>
+
+<p>Huginn and Ouro make this route concrete. Unlike Coconut-style sequence expansion, depth recurrence can spend more computation without appending one new sequence position per thought. It can still require recurrence-specific historical state. Unique parameters, executed depth, and cache size must be counted separately. <sup class="citation" id="cite-recurrent-depth-2025-1"><a href="#ref-recurrent-depth-2025" aria-label="Reference 8: Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach">[8]</a></sup> <sup class="citation" id="cite-ouro-2025-1"><a href="#ref-ouro-2025" aria-label="Reference 9: Scaling Latent Reasoning via Looped Language Models">[9]</a></sup></p>
+<p>The two approaches also impose different training costs. Standard teacher-forced CoT can process known target tokens in parallel. Coconut must generate each latent input from an earlier forward computation, introducing sequential work during training. A looped core serializes repeated layer applications and needs a backpropagation policy across them. Neither avoids differentiation cost by hiding the intermediate result.</p>
+<p>More steps can make an answer worse. <em>Rethinking Fixed-Horizon Latent Reasoning</em> studies Coconut, CODI, and SIM-CoT on GPT-2/Llama-1B arithmetic tasks. It distinguishes a retrospective oracle stopping point from a deployable predictor trained to estimate remaining progress. “Without retraining the LLM” still includes fitting an auxiliary estimator from labeled trajectories and a reference distribution. Latent-step reductions are not automatically end-to-end latency reductions. <sup class="citation" id="cite-fixed-horizon-2026-1"><a href="#ref-fixed-horizon-2026" aria-label="Reference 10: Rethinking Fixed-Horizon Latent Reasoning">[10]</a></sup></p>
+<p><em>Rectifying Latent Dynamics inside Looped Transformers</em> studies initial overshoot and later drift in Ouro and LoopVL. It adds depth modulation, a residual rectifier, and update clipping while freezing the base model. Its experiments use particular small looped backbones and adapters; they suggest diagnostics, rather than a guarantee that arbitrary depth extrapolation becomes safe. <sup class="citation" id="cite-rectified-loop-2026-1"><a href="#ref-rectified-loop-2026" aria-label="Reference 11: Rectifying Latent Dynamics inside Looped Transformers">[11]</a></sup></p>
+<p>Stopping diagnostics can plot accuracy against depth alongside state and update norms, separating the trained range from extrapolation beyond it. A small update could mean useful convergence, a dead representation, or a stable wrong answer. The norm alone cannot choose among them.</p>
+<h2 id="implementation">Feedback, masking, and gradient flow</h2>
+<p>The official Coconut snapshot implements this feedback directly. Its forward path computes latent positions incrementally, feeds the preceding last-layer hidden state back, and manages cache offsets. It avoids an in-place modification that would interfere with autograd. Its provided <code>generate</code> path supports batch size one, and subsequent answer generation recomputes the accumulated embedding prefix. That code is a research reference, not evidence for optimized continuous batching. <sup class="citation" id="cite-coconut-code-1"><a href="#ref-coconut-code" aria-label="Reference 12: Coconut implementation: continuous latent feedback and incremental forwards">[12]</a></sup></p>
+<p>The dataset code and model wrapper jointly define the training behavior. Step replacement, latent markers, variable-length alignment, and label masks determine what receives supervision. A wrapper copied without those conventions can look like Coconut while training a different objective. <sup class="citation" id="cite-coconut-data-1"><a href="#ref-coconut-data" aria-label="Reference 13: Coconut dataset and loss masking implementation">[13]</a></sup></p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Decision</th>
+<th>Practical starting point</th>
+<th>Failure to look for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Initialization</td>
+<td>Start from a working explicit-CoT baseline; preserve its data and answer format</td>
+<td>Latent failure caused by a weak teacher or inconsistent targets</td>
+</tr>
+<tr>
+<td>Feedback interface</td>
+<td>Match hidden width, normalization, dtype, positions, and the trained projection</td>
+<td>State-norm drift, repeated-vector collapse, embedding mismatch</td>
+</tr>
+<tr>
+<td>Gradient path</td>
+<td>Verify gradients reach early latent steps; document full versus truncated unrolling</td>
+<td>Accidental <code>detach</code> silently changes the learning problem</td>
+</tr>
+<tr>
+<td>Supervision</td>
+<td>Mask latent placeholders; align teacher/student answer boundaries</td>
+<td>Cross-entropy on meaningless latent IDs; answer leakage</td>
+</tr>
+<tr>
+<td>Cache</td>
+<td>Test incremental execution against a full-prefix reference with identical masks</td>
+<td>Off-by-one positions, detached training caches, invalid shared KV</td>
+</tr>
+<tr>
+<td>Budget</td>
+<td>Train and validate several latent lengths; then calibrate a stopping policy</td>
+<td>Untrained depth extrapolation; post-hoc oracle selection</td>
+</tr>
+<tr>
+<td>Batching</td>
+<td>Bucket latent lengths and measure padding, compaction, and stragglers</td>
+<td>A batch-one gain disappearing at realistic concurrency</td>
+</tr>
+</tbody>
+</table></div>
+<p>An implementation sketch makes the causal dependency explicit:</p>
+<pre><code>state, cache = prefill(question_and_begin_marker)
+for step in range(trained_latent_budget):
+    embedding = feedback_adapter(state)
+    state, cache = forward_one_position(embedding, cache)
+answer = decode_after_end_marker(state, cache)
+</code></pre>
+<p>This sketch only shows inference. Training also requires the answer loss and a defined gradient path through the unroll, including any truncation and cache operations. Gradient checkpointing trades recomputation for lower memory use.</p>
+<p>If a server only accepts token IDs, it needs an explicit latent execution path, state storage, and scheduling support. A client-side prompt cannot reproduce hidden-state feedback. Persist model version and latent format when checkpointing; vectors from changed weights are not automatically compatible.</p>
+<h2 id="cost">Total cost of prefill, latent steps, and answer generation</h2>
+<p>A rough decomposition of total latency is:</p>
+<div class="math-block">T=T_{\mathrm{prefill}}+K\,t_{\mathrm{latent}}
++A\,t_{\mathrm{answer}}+T_{\mathrm{control}}.</div>
+
+<p>Real step times change with context, batch, and recurrence; the equation is an accounting aid. The baseline also pays prefill, explicit reasoning tokens, answer tokens, and its own overhead. Coconut-style latent positions generally still add KV entries. Soft Thinking still evaluates the vocabulary head and a weighted embedding. A looped step can cost several layer passes.</p>
+<section class="experiment" data-demo="latent-cost" aria-labelledby="latent-cost-title">
+<span class="evidence-label">Assumed timings</span>
+<h3 id="latent-cost-title">A hidden step still has a price.</h3>
+<p class="experiment-intro">Fixed baseline: 200 ms prefill, 100 reasoning tokens at 10 ms, and 20 answer tokens at 10 ms. Change the latent path while holding prefill and answer cost fixed.</p>
+<div class="experiment-controls"><label><span>Latent steps<output data-value="steps">20</output></span><input aria-label="Latent steps" name="steps" type="range" min="1" max="100" step="1" value="20"></label><label><span>Milliseconds per latent step<output data-value="stepMs">15 ms</output></span><input aria-label="Milliseconds per latent step" name="stepMs" type="range" min="1" max="80" step="1" value="15"></label><label><span>Additional control overhead (ms)<output data-value="overheadMs">20 ms</output></span><input aria-label="Additional control overhead (ms)" name="overheadMs" type="range" min="0" max="400" step="10" value="20"></label></div>
+<div class="metric-grid " role="status" aria-live="polite"><div><strong data-result="baseline">1,400 ms</strong><span>Explicit-CoT baseline</span></div><div><strong data-result="latent">720 ms</strong><span>Latent path, including answer</span></div><div><strong data-result="speed">1.94×</strong><span>Baseline time / latent time</span></div></div>
+<p class="experiment-explanation" data-result="detail">20 latent steps cost 300 ms. Total latent time is 720 ms, including 20 ms of additional control overhead.</p>
+<p class="experiment-footnote">Arithmetic illustration, not a model benchmark. Assumes comparable task quality and constant per-step times; does not model changing batch, context, KV capacity, or device allocation.</p>
+</section>
+
+<p>The static example uses a 200 ms prefill, 100 explicit reasoning steps at 10 ms each, and 20 answer tokens. Replacing them with 20 latent steps at 15 ms each plus 20 ms control overhead gives <strong>1,400 ms versus 720 ms</strong>, or <strong>1.94×</strong>. Increasing latent cost to 60 ms gives <strong>1,620 ms</strong>, making it slower despite fewer intermediate positions. These are arithmetic assumptions, not timings from a real model.</p>
+<p>The relevant comparison is <strong>quality at a latency or GPU-second budget</strong>, together with peak memory and tail latency. Changing latent-step cost reverses the result in this toy example, so visible answer length is insufficient to estimate the saving.</p>
+<h2 id="experiment">A controlled comparison</h2>
+<ol>
+<li><strong>Keep a strong baseline.</strong> Use the same base model, task split, answer verifier, and training-data provenance for direct answer, explicit CoT, pause tokens, and the latent candidate. Record both training FLOPs and elapsed GPU-hours.</li>
+<li><strong>Begin with supervised compression.</strong> Try a Coconut curriculum or CODI-style boundary distillation before adding RL. Sweep a small set of trained latent budgets and several seeds. Preserve each ablation's total optimization budget.</li>
+<li><strong>Test causal use of the state.</strong> Zero, shuffle, or replace latent states; control for changed scale and distribution. Intervene on an intermediate quantity with a known counterfactual answer. A readable probe is evidence of information, not evidence that the policy used it.</li>
+<li><strong>Separate interpolation from generalization.</strong> Hold out problem templates, numbers, graph structure, reasoning depth, and domains. Test corrections and tool observations that arrive after an initial hypothesis.</li>
+<li><strong>Measure serving under the intended regime.</strong> Include cache growth, feedback kernels, stopping overhead, batching, and answer decoding. Compare at fixed quality and fixed device budget; report the frontier when neither model dominates.</li>
+</ol>
+<p>Calibrated Latent Reader provides a recent example of inexpensive, task-conditioned state readout. Its candidate-based prediction and conformal calibration are useful for specified targets under exchangeability assumptions. They cannot reconstruct the model’s full reasoning algorithm, and a verbalizer can add information from its own prior. <sup class="citation" id="cite-latent-reader-2026-1"><a href="#ref-latent-reader-2026" aria-label="Reference 14: Calibrated Reading of Latent Reasoning and Communication">[14]</a></sup></p>
+<p>A practical design can assign a specific function to the latent state while retaining explicit interfaces for tools, evidence, and handoffs. Training ablations then test whether the state performs that function; serving measurements determine whether the continuous steps improve the quality–cost tradeoff.</p>
+<p>The next two notes connect this argument to <a href="sparse-attention-cost.html">sparse attention and state cost</a>, then to <a href="gpu-budget.html">allocating a GPU fleet between serving and training</a>.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-quiet-star"><a class="ref-title" href="https://arxiv.org/html/2403.09629v2">Quiet-STaR: Language Models Can Teach Themselves to Think Before Speaking</a> · 2024 <a class="ref-back" href="#cite-quiet-star-1" aria-label="Back to citation 1.1">↩</a></li><li id="ref-pause-tokens"><a class="ref-title" href="https://arxiv.org/html/2310.02226v2">Think before you speak:Training Language Models With Pause Tokens</a> · 2023 <a class="ref-back" href="#cite-pause-tokens-1" aria-label="Back to citation 2.1">↩</a></li><li id="ref-coconut"><a class="ref-title" href="https://arxiv.org/html/2412.06769v3">Training Large Language Models to Reason in a Continuous Latent Space</a> · 2024 <a class="ref-back" href="#cite-coconut-1" aria-label="Back to citation 3.1">↩</a></li><li id="ref-codi"><a class="ref-title" href="https://arxiv.org/html/2502.21074v2">CODI: Compressing Chain-of-Thought into Continuous Space via Self-Distillation</a> · 2025 <a class="ref-back" href="#cite-codi-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-soft-thinking"><a class="ref-title" href="https://arxiv.org/html/2505.15778v1">Soft Thinking : Unlocking the Reasoning Potential of LLMs in Continuous Concept Space</a> · 2025 <a class="ref-back" href="#cite-soft-thinking-1" aria-label="Back to citation 5.1">↩</a></li><li id="ref-soft-single-thread"><a class="ref-title" href="https://arxiv.org/html/2508.03440v4">LLMs are Single-threaded Reasoners: Demystifying the Working Mechanism of Soft Thinking</a> · 2025 <a class="ref-back" href="#cite-soft-single-thread-1" aria-label="Back to citation 6.1">↩</a></li><li id="ref-dlar-2026"><a class="ref-title" href="https://arxiv.org/html/2611.33962v1">DLaR: Dynamic Stochasticity Control for Latent Reasoning in Large Language Models</a> · 2026 <a class="ref-back" href="#cite-dlar-2026-1" aria-label="Back to citation 7.1">↩</a></li><li id="ref-recurrent-depth-2025"><a class="ref-title" href="https://arxiv.org/html/2502.05171v1">Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach</a> · 2025 <a class="ref-back" href="#cite-recurrent-depth-2025-1" aria-label="Back to citation 8.1">↩</a></li><li id="ref-ouro-2025"><a class="ref-title" href="https://arxiv.org/html/2510.25741v1">Scaling Latent Reasoning via Looped Language Models</a> · 2025 <a class="ref-back" href="#cite-ouro-2025-1" aria-label="Back to citation 9.1">↩</a></li><li id="ref-fixed-horizon-2026"><a class="ref-title" href="https://arxiv.org/html/2611.24001v1">Rethinking Fixed-Horizon Latent Reasoning</a> · 2026 <a class="ref-back" href="#cite-fixed-horizon-2026-1" aria-label="Back to citation 10.1">↩</a></li><li id="ref-rectified-loop-2026"><a class="ref-title" href="https://arxiv.org/html/2611.37814v1">Rectifying Latent Dynamics inside Looped Transformers</a> · 2026 <a class="ref-back" href="#cite-rectified-loop-2026-1" aria-label="Back to citation 11.1">↩</a></li><li id="ref-coconut-code"><a class="ref-title" href="https://raw.githubusercontent.com/facebookresearch/coconut/main/coconut.py">Coconut implementation: continuous latent feedback and incremental forwards</a> · Accessed 2026 <a class="ref-back" href="#cite-coconut-code-1" aria-label="Back to citation 12.1">↩</a></li><li id="ref-coconut-data"><a class="ref-title" href="https://raw.githubusercontent.com/facebookresearch/coconut/main/dataset.py">Coconut dataset and loss masking implementation</a> · Accessed 2026 <a class="ref-back" href="#cite-coconut-data-1" aria-label="Back to citation 13.1">↩</a></li><li id="ref-latent-reader-2026"><a class="ref-title" href="https://arxiv.org/html/2611.32143v1">Calibrated Reading of Latent Reasoning and Communication</a> · 2026 <a class="ref-back" href="#cite-latent-reader-2026-1" aria-label="Back to citation 14.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="critical-thinking-agents.html"><small>Previous post</small>Working with Agents: Verification and Skill Retention</a><a href="sparse-attention-cost.html"><small>Next post</small>Sparse Attention: Training and Inference Cost</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>

@@ -1,0 +1,9 @@
+<section class="experiment memory-demo" data-demo="memory" aria-labelledby="memory-title">
+<span class="evidence-label">可追溯状态</span>
+<h3 id="memory-title">记住旧事实，还是记住它已经被修正？</h3>
+<p class="experiment-intro">一个简化的项目预算变更。选择存储策略，看最终决策会读到哪个事实。</p>
+<div class="fusion-tabs" role="group" aria-label="记忆策略"><button type="button" aria-pressed="true" data-mode="first">只留首次摘要</button><button type="button" aria-pressed="false" data-mode="latest">最近消息</button><button type="button" aria-pressed="false" data-mode="versioned">带版本与出处的事实</button></div>
+<ol class="memory-facts"><li>09:00 · 用户确认：项目 A 的预算上限为 <strong>10 万</strong>。</li><li class="fact-correction">10:30 · 用户修正：项目 A 预算调整为 <strong>6 万</strong>，替代前次额度。</li><li>11:00 · 工具反馈：候选方案 B 报价为 <strong>8 万</strong>。</li><li>11:10 · 用户询问：方案 B 是否超出已确认预算？</li></ol>
+<div class="memory-output bad" role="status" aria-live="polite"><strong data-result="answer">错误：没有超预算。</strong><p data-result="reason">首次摘要保留了 10 万，却丢失了后续修正。信息被存下来了，状态却过期了。</p></div>
+<p class="experiment-footnote">确定性规则演示，不调用模型。带版本的记忆也会误写；真实系统还需验证来源、冲突、过期、删除与权限。这里把明确修正视为有效更新，不把任意新消息都视为真。</p>
+</section>

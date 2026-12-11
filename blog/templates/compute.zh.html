@@ -1,0 +1,8 @@
+<section class="experiment" data-demo="compute" aria-labelledby="compute-title">
+<span class="evidence-label">理想上界</span>
+<h3 id="compute-title">多采样，不等于能选对。</h3>
+<p class="experiment-intro">在独立同分布假设下，至少出现一个正确答案的概率是 1 − (1 − p)ᴺ。真实系统还要从候选中认出正确答案。</p>
+<div class="experiment-controls"><label><span>单次成功率 p <output data-value="p">25%</output></span><input aria-label="单次成功率" name="p" type="range" min="0" max="100" value="25"></label><label><span>候选数量 N <output data-value="n">8</output></span><input aria-label="候选数量" name="n" type="range" min="1" max="32" value="8"></label><label><span>有正确答案时选对的概率 q <output data-value="q">75%</output></span><input aria-label="选择器条件成功率" name="q" type="range" min="0" max="100" value="75"></label></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="oracle">90.0%</strong><span>至少有一个正确答案</span></div><div><strong data-result="selected">67.5%</strong><span>假设选择器后的成功率</span></div><div><strong data-result="marginal">2.5%</strong><span>再加一个候选的理想增益</span></div></div>
+<p class="experiment-footnote">q 是教学参数，假设它不随 N 变化；实际评估须测量 q(N)，且候选往往相关。这里没有声称“多采样一定变好”，也没有把 pass@N 当作一次交付的正确率。</p>
+</section>

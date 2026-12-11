@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Looped Transformers: Accuracy and Inference Cost · Shalfun</title><meta name="description" content="Shared weights reduce model storage. Whether they also reduce the cost of a correct answer depends on loop count, KV state, and output length."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/looped-transformers.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/looped-transformers.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/looped-transformers.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/looped-transformers.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="Looped Transformers: Accuracy and Inference Cost"><meta property="og:description" content="Shared weights reduce model storage. Whether they also reduce the cost of a correct answer depends on loop count, KV state, and output length."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/looped-transformers.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/looped-transformers.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Looped Transformers: Accuracy and Inference Cost", "description": "Shared weights reduce model storage. Whether they also reduce the cost of a correct answer depends on loop count, KV state, and output length.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/looped-transformers.html", "image": "https://shalfun.github.io/blog/assets/covers/looped-transformers.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="looped-transformers.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="looped-transformers.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>Looped Transformers: Accuracy and Inference Cost</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="SMELT paper">Topic date <time class="article-date" datetime="2026-09-01">2026.09.01</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#mechanism">What repeats, and what does not</a></li>
+<li><a href="#ledger">Two baselines produce two different savings claims</a></li>
+<li><a href="#quality">Quality gains need a budget-matched comparison</a></li>
+<li><a href="#inkling">Inkling: execution count, KV capacity, and measured latency</a></li>
+<li><a href="#cache">Sharing weights does not make KV interchangeable</a></li>
+<li><a href="#adaptive">Scheduling overhead with adaptive depth</a></li>
+<li><a href="#experiment">Measuring the quality–cost curve</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#mechanism">What repeats, and what does not</a></li>
+<li><a href="#ledger">Two baselines produce two different savings claims</a></li>
+<li><a href="#quality">Quality gains need a budget-matched comparison</a></li>
+<li><a href="#inkling">Inkling: execution count, KV capacity, and measured latency</a></li>
+<li><a href="#cache">Sharing weights does not make KV interchangeable</a></li>
+<li><a href="#adaptive">Scheduling overhead with adaptive depth</a></li>
+<li><a href="#experiment">Measuring the quality–cost curve</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/looped-transformers.svg" alt="A shared core executes several times while separate ledgers count unique weights, layer visits, and inference state." width="800" height="420"></figure>
+<p>A Looped Transformer reuses a core across several depth steps. Relative to an untied stack with the same executed depth, this reduces weight storage. The inference cost still depends on how many times the core runs and how much state each pass maintains.</p>
+<p>A cost comparison must account for repeated layer visits, loop-specific state, emitted tokens, and the devices needed to hold the model. Shorter outputs may offset the extra loop computation; smaller checkpoints may reduce offload or cross-device communication. Each comparison needs its own baseline.</p>
+<h2 id="mechanism">What repeats, and what does not</h2>
+<p>A useful abstraction has a prelude that embeds the current input, a recurrent core that updates a hidden state, and a coda that produces logits. Universal Transformers already explored repeated sequence-wide refinement and adaptive computation. Modern depth-recurrent language models bring that idea into larger language-model training and inference systems. <sup class="citation" id="cite-universal-transformer-1"><a href="#ref-universal-transformer" aria-label="Reference 1: Universal Transformers">[1]</a></sup></p>
+<p>One schematic update is:</p>
+<div class="math-block">h^{(r+1)}=g_{\theta}\!\left(h^{(r)},x,\mathcal{K}^{(r)}\right),\qquad y=f_{\mathrm{out}}\!\left(h^{(R)}\right).</div>
+
+<p>The same parameters <code>θ</code> can be reused at each pass. The hidden state changes, and the appropriate historical state may change too. Input injection, gates, residual paths, normalization and the stopping policy determine whether repeated computation keeps useful information or washes it out. This equation is a family resemblance, not the exact architecture of every model discussed below.</p>
+<p>Huginn's recurrent-depth work uses a 3.5B-parameter model trained on 800B tokens to explore latent test-time computation. Its comparison to much larger executed computation is not a claim that the checkpoint stores the knowledge of a correspondingly larger untied model. Ouro makes a related distinction between manipulating knowledge and increasing knowledge capacity, with 1.4B/2.6B looped models trained on 7.7T tokens. Cross-model comparisons also differ in data and training recipes. <sup class="citation" id="cite-recurrent-depth-2025-1"><a href="#ref-recurrent-depth-2025" aria-label="Reference 2: Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach">[2]</a></sup> <sup class="citation" id="cite-ouro-2025-1"><a href="#ref-ouro-2025" aria-label="Reference 3: Scaling Latent Reasoning via Looped Language Models">[3]</a></sup></p>
+<p>These results motivate testing recurrence on tasks that reuse a transformation: refining an estimate, propagating a constraint, or composing another step of an algorithm. Extending the number of passes alone does not establish greater knowledge capacity. A missing observation may still require retrieval or a tool call.</p>
+<h2 id="ledger">Two baselines produce two different savings claims</h2>
+<p>Consider a deliberately simple model with 16 layers executed once and a 16-layer core executed four times. It stores 32 distinct layers but performs 80 layer visits per generated token. Assume equal layer dimensions, precision and per-visit cost, and ignore embeddings, prefill and system overhead.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Comparison</th>
+<th>Unique layer weights</th>
+<th>Layer work per output token</th>
+<th>What follows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Versus an untied 80-layer model</td>
+<td>32 / 80 = 40%</td>
+<td>80 / 80 = 1×</td>
+<td>60% less layer-weight storage, roughly unchanged layer work</td>
+</tr>
+<tr>
+<td>Versus a one-pass 32-layer model</td>
+<td>32 / 32 = 100%</td>
+<td>80 / 32 = 2.5×</td>
+<td>Same layer-weight storage, more work per token</td>
+</tr>
+</tbody>
+</table></div>
+<p>The first comparison isolates the storage saving; the second exposes the additional computation. Neither yet matches answer quality, so neither establishes the cost of a correct answer.</p>
+<p>If the looped model emits half as many tokens as the one-pass 32-layer model, the toy decode-work ratio is <code>2.5 × 0.5 = 1.25</code>: a shorter answer, but 25% more layer work. At 30% of the output length, the ratio becomes 0.75. The break-even token ratio is 0.4 under these assumptions.</p>
+<section class="experiment" data-demo="loops" aria-labelledby="loops-title">
+<span class="evidence-label">Two explicit baselines</span>
+<h3 id="loops-title">Fewer stored weights, more work per token.</h3>
+<p class="experiment-intro">A toy model has 16 one-pass layers and a shared 16-layer core. Change the core's passes and the output length relative to the same 32-layer model run once.</p>
+<div class="experiment-controls"><label><span>Core passes R <output data-value="passes">4</output></span><input aria-label="Number of core passes" name="passes" type="range" min="1" max="8" value="4"></label><label><span>Relative output length <output data-value="length">50%</output></span><input aria-label="Output length as a percentage of the one-pass baseline" name="length" type="range" min="10" max="150" step="5" value="50"></label></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="weights">40.0%</strong><span>Weight storage vs. an untied model with the same executed depth</span></div><div><strong data-result="token">2.50×</strong><span>Layer work per token vs. the one-pass 32-layer model</span></div><div><strong data-result="work">1.25×</strong><span>Total decode layer work vs. the one-pass model</span></div></div>
+<p class="experiment-explanation" data-result="detail">32 unique layers execute 80 layer visits per token. To reduce total decode layer work versus one pass, output length must fall below 40.0% of that baseline.</p>
+<p class="experiment-footnote">Equal layer sizes and per-visit costs; fixed 32 unique layers. Assumes comparable answer quality, which this illustration does not establish. Excludes prefill, embeddings, attention's context dependence, KV state, routing and serving overhead. Layer work is not a latency or FLOP benchmark.</p>
+</section>
+
+<p>More generally, with <code>L_s</code> one-pass layers, <code>L_c</code> shared-core layers and <code>R</code> passes:</p>
+<div class="math-block">W_{\mathrm{relative}}\approx\frac{N_{\mathrm{loop}}}{N_{\mathrm{base}}}\frac{L_s+RL_c}{L_s+L_c}.</div>
+
+<p>This is a layer-work proxy against the one-pass version, not a latency formula. Attention cost depends on context length; MoE routing changes active work; repeated weights may be reread from HBM; activation residency and fused kernels matter. If loops alter the reasoning strategy, identical answer quality must be checked rather than assumed.</p>
+<p>Fitting the model on fewer devices can produce a separate deployment saving. Removing offload or a tensor-parallel boundary changes transfer costs that a layer-work estimate omits. This comparison needs actual device counts and occupied time because placement contributes to the result.</p>
+<h2 id="quality">Quality gains need a budget-matched comparison</h2>
+<p>Interpreting a looped model’s benchmark gain requires specifying what was held fixed. Equal parameters usually let the looped model execute more work. Equal FLOPs may require a narrower core or a different expert allocation. Equal wall-clock training brings kernels and communication into the result. Each comparison is useful, but for a different question.</p>
+<p>SMELT explicitly studies this problem for MoE models. Its v3 recipe loops the middle half twice, narrows the model, adds experts, and adjusts KV geometry to approximately match per-token FLOPs, total non-embedding parameters and KV size. Typical mismatches remain below 4%, 1% and 4%, respectively. Under its matched-budget recipe, two passes outperform three or four: allocating more passes forces other parts of the model to become thinner. <sup class="citation" id="cite-smelt-2026-1"><a href="#ref-smelt-2026" aria-label="Reference 4: SMELT: Scaling Laws for Compute-Matched MoE Looped Transformers">[4]</a></sup></p>
+<p>The paper's 6.8–18.0% savings refer to <strong>fitted training FLOPs at matched loss within the supported compute range</strong>. They are not measured inference speedups. The fit uses a finite compute grid; values beyond that grid are extrapolations, and many ablations have one training run per configuration. The fitting range and number of runs need to accompany the reported savings.</p>
+<p>A November matched-budget study similarly combines gated state updates, cross-stage residuals and parameter reallocation into routed experts. It reports average gains of 1.16 and 2.29 points across four benchmarks for its 69B MLA and 51B KDA variants after 1T training tokens. These are specific quality results, not a general serving-cost estimate. <sup class="citation" id="cite-loop-budget-2026-1"><a href="#ref-loop-budget-2026" aria-label="Reference 5: Scaling Looped MoE Language Models under Matched Budgets: Information Flow and Parameter Allocation">[5]</a></sup></p>
+<p>This is also a form of parameter-budget reallocation. <strong>A successful looped model can keep the same total parameter count</strong> by moving saved core parameters into more experts. The parameters saved by reusing the core can therefore fund more experts instead of a smaller checkpoint.</p>
+<h2 id="inkling">Inkling: execution count, KV capacity, and measured latency</h2>
+<p>Thinking Machines reports Inkling 2 Mini with 26.4B total parameters, 3.4B active parameters and 5.4B weight activations per token including repeated use. These are three different numbers. Its release also shows a theoretical batch-one bandwidth ceiling at 614 GB/s in BF16, with repeated reads included. That plot is not a hardware timing. Its roughly 20 GB deployment footprint also reflects mixed precision; the whole reduction cannot be credited to recurrence. <sup class="citation" id="cite-inkling-mini-2026-1"><a href="#ref-inkling-mini-2026" aria-label="Reference 6: Introducing Inkling 2 Mini">[6]</a></sup></p>
+<p>The vLLM report is especially useful because it exposes both execution and state. The production architecture has 24 physical layers: six prelude layers, twelve core layers repeated three times, and six coda layers. That creates 48 logical layer visits and, in the described implementation, 48 KV caches and 48 convolution-state caches. The recurrent passes restart from the prelude output and exchange gated messages; “feed the previous pass through the same stack” would be an inaccurate description. <sup class="citation" id="cite-vllm-inkling-loop-2026-1"><a href="#ref-vllm-inkling-loop-2026" aria-label="Reference 7: Inkling 2 Mini on vLLM: Day-0 Support for a Looped Model">[7]</a></sup></p>
+<p>The same report measures a <strong>variable-loop research checkpoint</strong> on one GB200, TP=1, at 4K context. These are forward-pass-only step timings:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Passes</th>
+<th>Batch 1</th>
+<th>Batch 32</th>
+<th>Reported KV token capacity</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>1.51 ms</td>
+<td>3.81 ms</td>
+<td>352K</td>
+</tr>
+<tr>
+<td>2</td>
+<td>2.67 ms</td>
+<td>5.92 ms</td>
+<td>233K</td>
+</tr>
+<tr>
+<td>3</td>
+<td>3.85 ms</td>
+<td>8.11 ms</td>
+<td>175K</td>
+</tr>
+<tr>
+<td>3, with shared KV</td>
+<td>3.86 ms</td>
+<td>8.10 ms</td>
+<td>194K</td>
+</tr>
+</tbody>
+</table></div>
+<p>Three passes cost about 2.55× the batch-one step time of one pass in this test. KV sharing recovers some capacity but barely changes this timing, and it does not remove per-pass convolution state. The fixed production Mini rejects the variable-loop options. These measurements therefore cannot be presented as a user-selectable production speed/quality curve.</p>
+<p>The release's research checkpoint also reports a no-CoT task horizon rising from 16 to 37 seconds when moving from one to three passes, with some serial-reasoning improvements at larger loop counts. Knowledge-heavy evaluations need not improve similarly. This is evidence that extra latent computation can be useful; it does not cancel the measured step cost or establish a universal scaling law. <sup class="citation" id="cite-inkling-mini-2026-2"><a href="#ref-inkling-mini-2026" aria-label="Reference 6: Introducing Inkling 2 Mini">[6]</a></sup></p>
+<h2 id="cache">Sharing weights does not make KV interchangeable</h2>
+<p>At recurrence step <code>r</code>, a key can be written as:</p>
+<div class="math-block">K^{(r)}=W_Kh^{(r)}.</div>
+
+<p>Reusing <code>W_K</code> does not make the keys equal when the hidden states differ. Simply pointing every recurrence at the first pass's cache changes the computation. Cache sharing can be a trained architectural choice or an approximation with measured quality loss; parameter sharing alone does not implement KV sharing. Recent KV Replay work frames precisely this coupling between recurrent architecture, state growth and cache-compression training. <sup class="citation" id="cite-loop-kv-replay-2026-1"><a href="#ref-loop-kv-replay-2026" aria-label="Reference 8: Architectures and KV Replay for Depth-Recurrent Language Models">[8]</a></sup></p>
+<p>GLM-5.4 provides a different design point. Its announcement describes looping 28 GLM-5 layers twice at roughly the 750B scale, with token- and iteration-dependent gates. The second pass reuses the first pass's sparse global KV and selection indices while keeping its own local-window KV. The extra pass therefore adds local-window state rather than another full-context cache. This is an explicit design, not an inference from the word “loop.” <sup class="citation" id="cite-glm54-loop-2026-1"><a href="#ref-glm54-loop-2026" aria-label="Reference 9: GLM-5.4: Toward Generalized Coding with Our First Loop Transformer">[9]</a></sup></p>
+<p>In the 30B ablation, parameters are matched but total training compute is about 10% higher. The reported 10–14% output-length reductions on most cited tasks must be combined with per-token cost and task quality before drawing a conclusion about request cost. The article’s discussion of “marathon thinking” also suggests that adding latent depth and learning when to stop are separate problems.</p>
+<p>GLM starts from a pretrained base, while SMELT studies a different matched-budget recipe. These experiments do not support a single conclusion about training loops from scratch. The GLM announcement also describes a future weight release; that statement alone is not evidence of an available checkpoint.</p>
+<h2 id="adaptive">Scheduling overhead with adaptive depth</h2>
+<p>Adaptive depth gives tokens different numbers of passes. The runtime then needs to route and repack tokens and manage their state at different depths. A few slow tokens can determine request latency, while routing and packing consume part of the saved compute budget.</p>
+<p>Mixture-of-Recursions learns token-level depth allocation and explores recursion-specific selective KV and first-recursion shared KV. Its v3 reports throughput improvements up to 2.06×. The timing protocol matters: the throughput study uses 360M-scale models, empty prefixes and roughly 256 generated tokens; it includes fixed-batch and relative-maximum-batch comparisons. Appendix E measures forward computation and <strong>excludes KV caching and update time</strong>. <sup class="citation" id="cite-mor-2025-1"><a href="#ref-mor-2025" aria-label="Reference 10: Mixture-of-Recursions: Learning Dynamic Recursive Depths for Adaptive Token-Level Computation">[10]</a></sup></p>
+<p>That is evidence about depth batching under that protocol, not a 2.06× end-to-end service guarantee. In a real deployment, skipped computation has to exceed routing and packing overhead while preserving answer quality. Larger admissible batches can be part of the gain, so comparisons should also report the latency constraint that permits them.</p>
+<p>A related possibility is to use fewer loops for cheap drafts and more loops for verification. Floodgates investigates shallow-loop parallel prediction conditioned on a deep prefix cache, with low-rank adaptation and full-depth verification. It connects recurrence to speculative decoding, but its reported gain is already the result of a combined system. Multiplying it by an unrelated DFlash speedup would double-count work and ignore changed bottlenecks. <sup class="citation" id="cite-floodgates-2026-1"><a href="#ref-floodgates-2026" aria-label="Reference 11: Looped Models are Fast Multi-Token Predictors">[11]</a></sup></p>
+<h2 id="experiment">Measuring the quality–cost curve</h2>
+<p>A useful experiment would compare untied, fixed-loop, and adaptive-loop models with explicit training budgets, then sweep context length, concurrency, output budget, and allowed recursion. The verifier should judge the same task without rewarding a short or long answer merely for its length.</p>
+<p>Report quality together with TTFT, median and tail TPOT, total latency, completed requests per second, peak memory and device-seconds per successful task. Separate prefill from decode. Include model loading and offload when they affect the intended deployment. Show the quality loss, if any, from shared KV or early stopping. A training FLOP result, a GPU-time result and an API bill should occupy separate columns.</p>
+<p>Recurrence is a plausible choice when weight residency is the binding constraint and useful computation can repeat without proportional growth in long-context state. Compute-bound decode leaves less room for extra passes. The benefit also depends on whether the task needs further processing of available information or knowledge absent from the model.</p>
+<p>A better recurrent kernel or a trained state-sharing scheme could change that calculation. So could enough quality gain for a small model to replace a much larger one. The same accounting applies: compute removed, state retained, and device time per correct task on the intended hardware.</p>
+<p>For continuous sequence feedback, gradient paths and learned stopping, continue with <a href="latent-reasoning.html">Latent Reasoning</a>. Its cost model separates latent steps from emitted tokens and connects recurrent depth to deployable inference.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-universal-transformer"><a class="ref-title" href="https://arxiv.org/html/1807.03819v1">Universal Transformers</a> · 2018 <a class="ref-back" href="#cite-universal-transformer-1" aria-label="Back to citation 1.1">↩</a></li><li id="ref-recurrent-depth-2025"><a class="ref-title" href="https://arxiv.org/html/2502.05171v1">Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach</a> · 2025 <a class="ref-back" href="#cite-recurrent-depth-2025-1" aria-label="Back to citation 2.1">↩</a></li><li id="ref-ouro-2025"><a class="ref-title" href="https://arxiv.org/html/2510.25741v1">Scaling Latent Reasoning via Looped Language Models</a> · 2025 <a class="ref-back" href="#cite-ouro-2025-1" aria-label="Back to citation 3.1">↩</a></li><li id="ref-smelt-2026"><a class="ref-title" href="https://arxiv.org/html/2609.01343v3">SMELT: Scaling Laws for Compute-Matched MoE Looped Transformers</a> · 2026 <a class="ref-back" href="#cite-smelt-2026-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-loop-budget-2026"><a class="ref-title" href="https://arxiv.org/html/2611.34276v1">Scaling Looped MoE Language Models under Matched Budgets: Information Flow and Parameter Allocation</a> · 2026 <a class="ref-back" href="#cite-loop-budget-2026-1" aria-label="Back to citation 5.1">↩</a></li><li id="ref-inkling-mini-2026"><a class="ref-title" href="https://thinkingmachines.ai/news/inkling-2-mini/">Introducing Inkling 2 Mini</a> · 2026 <a class="ref-back" href="#cite-inkling-mini-2026-1" aria-label="Back to citation 6.1">↩1</a> <a class="ref-back" href="#cite-inkling-mini-2026-2" aria-label="Back to citation 6.2">↩2</a></li><li id="ref-vllm-inkling-loop-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-11-20-inkling2-mini">Inkling 2 Mini on vLLM: Day-0 Support for a Looped Model</a> · 2026 <a class="ref-back" href="#cite-vllm-inkling-loop-2026-1" aria-label="Back to citation 7.1">↩</a></li><li id="ref-loop-kv-replay-2026"><a class="ref-title" href="https://arxiv.org/html/2611.19446v1">Architectures and KV Replay for Depth-Recurrent Language Models</a> · 2026 <a class="ref-back" href="#cite-loop-kv-replay-2026-1" aria-label="Back to citation 8.1">↩</a></li><li id="ref-glm54-loop-2026"><a class="ref-title" href="https://z.ai/blog/glm-5.4">GLM-5.4: Toward Generalized Coding with Our First Loop Transformer</a> · 2026 <a class="ref-back" href="#cite-glm54-loop-2026-1" aria-label="Back to citation 9.1">↩</a></li><li id="ref-mor-2025"><a class="ref-title" href="https://arxiv.org/html/2507.10524v3">Mixture-of-Recursions: Learning Dynamic Recursive Depths for Adaptive Token-Level Computation</a> · 2025 <a class="ref-back" href="#cite-mor-2025-1" aria-label="Back to citation 10.1">↩</a></li><li id="ref-floodgates-2026"><a class="ref-title" href="https://arxiv.org/html/2611.33896v1">Looped Models are Fast Multi-Token Predictors</a> · 2026 <a class="ref-back" href="#cite-floodgates-2026-1" aria-label="Back to citation 11.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="evaluation-and-reward.html"><small>Previous post</small>Evaluation and Reward Hacking</a><a href="dflash.html"><small>Next post</small>DFlash: Parallel Drafting and Serving Cost</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>

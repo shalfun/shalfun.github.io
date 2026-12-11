@@ -1,0 +1,19 @@
+<section class="experiment" data-demo="rl-fleet" aria-labelledby="rl-fleet-title">
+<span class="evidence-label">Same fleet, different phase times</span>
+<h3 id="rl-fleet-title">Overlap must repay the cost of splitting 64 GPUs.</h3>
+<p class="experiment-intro">Assume rollout takes 120 s and learning takes 60 s when each uses all 64 GPUs. Allocate eight-GPU groups; keep the retained learner batch fixed. These are hypothetical inputs.</p>
+<div class="demo-presets" role="group" aria-label="Illustrative scheduling scenarios"><button type="button" data-rl-preset="base">Default / linear scaling</button><button type="button" data-rl-preset="sublinear">Sublinear scaling</button><button type="button" data-rl-preset="discard">25% extra discarded groups</button></div>
+<div class="experiment-controls">
+<label><span>Rollout GPUs<output data-value="rolloutGpus">40 / 64</output></span><input name="rolloutGpus" aria-label="GPUs assigned to rollout" type="range" min="8" max="56" step="8" value="40"></label>
+<label><span>Scaling exponent β<output data-value="beta">1.00</output></span><input name="beta" aria-label="Scaling exponent for both phases" type="range" min="0.4" max="1" step="0.05" value="1"></label>
+<label><span>Extra group discard in split mode<output data-value="discardPct">0%</output></span><input name="discardPct" aria-label="Extra percentage of groups discarded in split mode" type="range" min="0" max="50" step="5" value="0"></label>
+<label><span>Colocated overhead / batch<output data-value="colocateOverhead">12 s</output></span><input name="colocateOverhead" aria-label="Colocated overhead per batch in seconds" type="range" min="0" max="60" step="1" value="12"></label>
+<label><span>Split overhead / batch<output data-value="splitOverhead">8 s</output></span><input name="splitOverhead" aria-label="Split overhead per batch in seconds" type="range" min="0" max="60" step="1" value="8"></label>
+</div>
+<p class="rl-allocation" data-result="allocation">40 rollout GPUs · 24 learner GPUs</p>
+<div class="rl-fleet-bar" aria-hidden="true"><i data-rl-bar="rollout" style="width:62.5%"></i><i data-rl-bar="learner" style="width:37.5%"></i></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="colocate">192 s</strong><span>Full-fleet serial cycle</span></div><div><strong data-result="split">200 s</strong><span>Split steady-state cycle</span></div><div><strong class="is-negative" data-result="speed">0.96×</strong><span>Serial time / split time; below 1 means slower</span></div></div>
+<p class="experiment-explanation" data-result="detail">Split phases: rollout 192 s, learner 160 s. First batch: 360 s. Later cadence: 200 s.</p>
+<p class="experiment-explanation" data-result="best">Fastest of the seven allowed splits in this model: 40 rollout / 24 learner, 200 s per retained batch.</p>
+<p class="experiment-footnote">β = 1 means ideal linear scaling; smaller β means adding GPUs has diminishing returns. Discarded groups have the same mean generation cost as retained groups in this model. Overheads are non-overlapping per-batch costs. Enough buffering and acceptable policy lag are assumed. No model-fit, topology, tool-tail, or quality guarantee.</p>
+</section>

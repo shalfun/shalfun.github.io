@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="latent-cost" aria-labelledby="latent-cost-title">
+<span class="evidence-label">Assumed timings</span>
+<h3 id="latent-cost-title">A hidden step still has a price.</h3>
+<p class="experiment-intro">Fixed baseline: 200 ms prefill, 100 reasoning tokens at 10 ms, and 20 answer tokens at 10 ms. Change the latent path while holding prefill and answer cost fixed.</p>
+<div class="experiment-controls"><label><span>Latent steps<output data-value="steps">20</output></span><input aria-label="Latent steps" name="steps" type="range" min="1" max="100" step="1" value="20"></label><label><span>Milliseconds per latent step<output data-value="stepMs">15 ms</output></span><input aria-label="Milliseconds per latent step" name="stepMs" type="range" min="1" max="80" step="1" value="15"></label><label><span>Additional control overhead (ms)<output data-value="overheadMs">20 ms</output></span><input aria-label="Additional control overhead (ms)" name="overheadMs" type="range" min="0" max="400" step="10" value="20"></label></div>
+<div class="metric-grid " role="status" aria-live="polite"><div><strong data-result="baseline">1,400 ms</strong><span>Explicit-CoT baseline</span></div><div><strong data-result="latent">720 ms</strong><span>Latent path, including answer</span></div><div><strong data-result="speed">1.94×</strong><span>Baseline time / latent time</span></div></div>
+<p class="experiment-explanation" data-result="detail">20 latent steps cost 300 ms. Total latent time is 720 ms, including 20 ms of additional control overhead.</p>
+<p class="experiment-footnote">Arithmetic illustration, not a model benchmark. Assumes comparable task quality and constant per-step times; does not model changing batch, context, KV capacity, or device allocation.</p>
+</section>

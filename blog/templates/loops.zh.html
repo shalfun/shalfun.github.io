@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="loops" aria-labelledby="loops-title">
+<span class="evidence-label">先明确两个 baseline</span>
+<h3 id="loops-title">存的权重少了，每个 token 的工作可能更多。</h3>
+<p class="experiment-intro">玩具模型有 16 层只跑一次，16 层 core 共享执行。调节 core 轮数，以及相对同一个 32 层一遍模型的输出长度。</p>
+<div class="experiment-controls"><label><span>Core 轮数 R <output data-value="passes">4</output></span><input aria-label="Core 执行轮数" name="passes" type="range" min="1" max="8" value="4"></label><label><span>相对输出长度 <output data-value="length">50%</output></span><input aria-label="输出长度占一遍 baseline 的百分比" name="length" type="range" min="10" max="150" step="5" value="50"></label></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="weights">40.0%</strong><span>相对同等执行深度、不共享权重模型的权重存储</span></div><div><strong data-result="token">2.50×</strong><span>相对 32 层一遍模型的每 token 层工作量</span></div><div><strong data-result="work">1.25×</strong><span>相对一遍模型的总 decode 层工作量</span></div></div>
+<p class="experiment-explanation" data-result="detail">32 个唯一层，每 token 执行 80 次层计算。相对一遍 baseline，总 decode 层工作量要下降，输出长度需低于它的 40.0%。</p>
+<p class="experiment-footnote">假设层大小、单次执行成本相同，固定 32 个唯一层。还需答案质量可比，但本图不验证效果。忽略 prefill、embedding、attention 随上下文变化的成本、KV 状态、routing 与 serving 开销。层工作量不是 latency 或 FLOPs 实测。</p>
+</section>

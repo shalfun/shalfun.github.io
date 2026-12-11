@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="population" aria-labelledby="population-title">
+<span class="evidence-label">对手改变分数</span>
+<h3 id="population-title">对一个对手很强，对另一个却容易被利用。</h3>
+<p class="experiment-intro">石头剪刀布：赢 +1，输 −1，平局 0。初始策略以 80% 概率出石头，其余概率平分给布与剪刀。</p>
+<div class="experiment-controls"><label><span>出石头的概率 <output data-value="rock">80.0%</output></span><input aria-label="选择石头的概率" name="rock" type="range" min="0" max="100" step="any" value="80"></label><div class="demo-presets" role="group" aria-label="策略预设"><button type="button" data-mixture="uniform">均匀混合</button><button type="button" data-mixture="rock">总出石头</button></div></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="fixed">+0.70</strong><span>面对总出剪刀的收益</span></div><div><strong data-result="worst">−0.70</strong><span>面对最优回应的收益</span></div><div><strong data-result="exploitability">0.70</strong><span>相对零博弈值的可利用度</span></div></div>
+<p class="experiment-explanation" data-result="detail">我们的混合：石头 80.0%，布 10.0%，剪刀 10.0%。对手最优回应：布。</p>
+<p class="experiment-footnote">这是零和示意游戏的精确期望，不调用 LLM，也不模拟对局。布与剪刀始终平分剩余概率。在大型游戏里，最优回应通常只能近似，因此一个被测对手未必揭示全部可利用度。</p>
+</section>

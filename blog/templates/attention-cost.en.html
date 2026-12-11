@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="attention-cost" aria-labelledby="attention-cost-title">
+<span class="evidence-label">Amdahl with overhead</span>
+<h3 id="attention-cost-title">An 8× kernel gain can become 1.37× overall.</h3>
+<p class="experiment-intro">Normalize baseline time to one. Only its attention portion accelerates; selection and movement add new work.</p>
+<div class="experiment-controls"><label><span>Attention share of baseline time<output data-value="share">40%</output></span><input aria-label="Attention share of baseline time" name="share" type="range" min="0" max="100" step="5" value="40"></label><label><span>Attention kernel speedup<output data-value="kernel">8×</output></span><input aria-label="Attention kernel speedup" name="kernel" type="range" min="1" max="32" step="1" value="8"></label><label><span>New overhead / baseline total time<output data-value="overhead">8%</output></span><input aria-label="New overhead / baseline total time" name="overhead" type="range" min="0" max="50" step="1" value="8"></label></div>
+<div class="metric-grid " role="status" aria-live="polite"><div><strong data-result="time">0.730×</strong><span>New total time / baseline</span></div><div><strong data-result="speed">1.37×</strong><span>End-to-end speedup in this toy</span></div><div><strong data-result="saving">27.0%</strong><span>Time reduction; negative means slower</span></div></div>
+<p class="experiment-explanation" data-result="detail">0.60 unchanged + 0.05 attention + 0.08 new overhead = 0.73 total time.</p>
+<p class="experiment-footnote">Assumes additive phase times, fixed batch, other work, and task quality. Does not predict queueing or capacity gained by admitting a larger batch.</p>
+</section>

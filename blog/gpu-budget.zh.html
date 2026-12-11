@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPU 卡池分配：Serving 容量与可训练模型规模 · Shalfun</title><meta name="description" content="拿 256 张 H100 算一遍：先给满足 SLO 的推理服务留卡，再用训练期限、token 预算和单卡显存，反推能训多大的模型。"><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/gpu-budget.zh.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/gpu-budget.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/gpu-budget.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/gpu-budget.html"><meta property="og:locale" content="zh_CN"><meta property="og:title" content="GPU 卡池分配：Serving 容量与可训练模型规模"><meta property="og:description" content="拿 256 张 H100 算一遍：先给满足 SLO 的推理服务留卡，再用训练期限、token 预算和单卡显存，反推能训多大的模型。"><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/gpu-budget.zh.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/gpu-budget.zh.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.zh.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/compute-models.js"></script><script defer src="assets/compute-widgets.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "GPU 卡池分配：Serving 容量与可训练模型规模", "description": "拿 256 张 H100 算一遍：先给满足 SLO 的推理服务留卡，再用训练期限、token 预算和单卡显存，反推能训多大的模型。", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "zh-CN", "mainEntityOfPage": "https://shalfun.github.io/blog/gpu-budget.zh.html", "image": "https://shalfun.github.io/blog/assets/covers/gpu-budget.zh.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">跳到正文</a>
+<nav class="navbar" aria-label="主导航"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog-zh" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog-zh">← Blog</a><nav class="language-switch" aria-label="阅读语言"><a href="gpu-budget.html" lang="en" hreflang="en">EN</a><a href="gpu-budget.zh.html" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a></nav></div>
+<header class="article-header"><h1>GPU 卡池分配：Serving 容量与可训练模型规模</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="DistServe 论文发布">主题日期 <time class="article-date" datetime="2024-01-18">2024.01.18</time></span><span class="article-updated">更新 <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="目录"><p>目录</p><div class="toc">
+<ul>
+<li><a href="#inputs">在数卡之前，先定义 workload</a></li>
+<li><a href="#serving">用满足 SLO 的实测容量定推理卡量</a></li>
+<li><a href="#allocation">一次具体的卡量分配</a></li>
+<li><a href="#compute">把可用时间转换成有效模型计算</a></li>
+<li><a href="#parameters">先指定数据预算，再反推参数量</a></li>
+<li><a href="#memory">检查每个 rank 的显存，不只加总 HBM</a></li>
+<li><a href="#calculator">调整假设，也检查不可行的情况</a></li>
+<li><a href="#variants">MoE、Loops 和微调的估算方式</a></li>
+<li><a href="#rl">如果“推理”指 RL rollout，要改用流水线模型</a></li>
+<li><a href="#elastic">借用空闲推理卡的条件</a></li>
+<li><a href="#decision">按真正会上线的模型，重算一次分卡</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">回到顶部 ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>目录</summary><div class="toc">
+<ul>
+<li><a href="#inputs">在数卡之前，先定义 workload</a></li>
+<li><a href="#serving">用满足 SLO 的实测容量定推理卡量</a></li>
+<li><a href="#allocation">一次具体的卡量分配</a></li>
+<li><a href="#compute">把可用时间转换成有效模型计算</a></li>
+<li><a href="#parameters">先指定数据预算，再反推参数量</a></li>
+<li><a href="#memory">检查每个 rank 的显存，不只加总 HBM</a></li>
+<li><a href="#calculator">调整假设，也检查不可行的情况</a></li>
+<li><a href="#variants">MoE、Loops 和微调的估算方式</a></li>
+<li><a href="#rl">如果“推理”指 RL rollout，要改用流水线模型</a></li>
+<li><a href="#elastic">借用空闲推理卡的条件</a></li>
+<li><a href="#decision">按真正会上线的模型，重算一次分卡</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/gpu-budget.zh.svg" alt="GPU 集群分成推理、平台保留和训练三部分，再分别用计算预算与显存约束筛选模型规模。" width="800" height="420"></figure>
+<p>在 serving 和训练之间分配卡池，需要先确定 serving 负载。到达轨迹与延迟要求决定必须保留多少完整副本，剩余设备与训练时间窗口再共同确定下一模型的计算预算。</p>
+<p>固定推理／训练比例，无法反映这两类需求。副本数取决于延迟要求和输入输出分布；训练上限取决于数据 tokens、实际效率和每个 rank 的显存。任何一项改变，都可能让分配结果反过来。</p>
+<p>下面用一池<strong>假设的 256 张 H100</strong>展开计算。负载和效率都是假设值，没有实测集群。计算器和 Python 脚本把这些输入暴露出来，可以替换成真实 profile 后重算。</p>
+<h2 id="inputs">在数卡之前，先定义 workload</h2>
+<p>计算需要两份配置：正在服务流量的模型，以及计划训练的模型。两者的架构、大小和精度未必相同。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>为什么影响结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPU 型号、HBM、互联与节点布局</td>
+<td>决定 kernel、状态容量与可行的并行组</td>
+</tr>
+<tr>
+<td>峰值到达轨迹与模型组合</td>
+<td>平均 QPS 会掩盖过载窗口</td>
+</tr>
+<tr>
+<td>Prompt/output 分布、prefix cache、图片与工具</td>
+<td>改变 prefill、decode、encoder 与 KV 需求</td>
+</tr>
+<tr>
+<td>TTFT、token latency、请求级 SLO 达标率</td>
+<td>决定有用的服务容量，而非不限延迟的吞吐</td>
+</tr>
+<tr>
+<td>故障、升级与平台保留量</td>
+<td>避免日常流量吃掉最后一组可部署副本</td>
+</tr>
+<tr>
+<td>训练期限与可用时段</td>
+<td>把剩余硬件转换成计算预算</td>
+</tr>
+<tr>
+<td>数据 tokens、目标质量、optimizer 与并行方式</td>
+<td>决定候选模型是否有意义、每个 rank 能否放下</td>
+</tr>
+</tbody>
+</table></div>
+<p>本文先把“训练”限定为 full-parameter dense pretraining。SFT、LoRA、continued pretraining、MoE、loops 与 RL 的修改方式在后文说明。</p>
+<h2 id="serving">用满足 SLO 的实测容量定推理卡量</h2>
+<p>定义 <code>q_SLO</code>：对指定 workload，在目标请求达标比例下，<strong>每个完整 serving replica</strong> 能持续承受的最大到达率。一个 replica 可以跨多张卡。压测应使用 open-loop arrivals 或真实流量回放，避免服务变慢后，客户端也跟着少发请求，掩盖实际过载。</p>
+<p>TTFT 要包含排队；decode 除平均 TPOT 外，还应报告停顿或 token deadline。两个单独好看的延迟分位数，也不一定意味着同一批请求同时满足两项约束。</p>
+<p>DistServe 在 TTFT 与 TPOT 约束下优化服务率，必要时分别放置 prefill 和 decode；Sarathi-Serve 则通过 chunked prefill 与 batch 组织缓解吞吐和延迟冲突。这些是与 workload 有关的选择，不能概括成所有部署都必须 PD 分离。<sup class="citation" id="cite-distserve-1"><a href="#ref-distserve" aria-label="参考文献 1: DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving">[1]</a></sup> <sup class="citation" id="cite-sarathi-serve-1"><a href="#ref-sarathi-serve" aria-label="参考文献 2: Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve">[2]</a></sup></p>
+<p>更新的 ConfluxServe 在一个 batch 内让 prefill 与 decode 使用不同并行方式共同执行。其评测按每个输出 token 的 deadline 定义请求是否达标，并在超过 95% attainment 的条件下测容量；实验是四或八张 H100 上的<strong>单实例</strong>，没有覆盖全局集群路由。这有助于理解该测什么，并不是本文算例的实测吞吐来源。<sup class="citation" id="cite-confluxserve-2026-1"><a href="#ref-confluxserve-2026" aria-label="参考文献 3: ConfluxServe: Reconciling Resource Utilization and Parallelism Efficiency across Prefill and Decode in LLM Serving">[3]</a></sup></p>
+<p>对于同构 replicas，可以先用：</p>
+<div class="math-block">R_{\mathrm{serve}}=
+\left\lceil\frac{\lambda_{\mathrm{peak}}}{\alpha q_{\mathrm{SLO}}}\right\rceil
++r_{\mathrm{failure}},\qquad
+G_{\mathrm{serve}}=g_{\mathrm{replica}}R_{\mathrm{serve}}.</div>
+
+<p><code>α ≤ 1</code> 是可选运行余量，<code>r_failure</code> 按完整 replica 预留。若压测容量已经包含所需余量，就设 <code>α = 1</code>，避免重复打折。故障 reserve 必须对应真实故障域：一张卡、一台八卡主机、一个 zone 故障不是一回事。零流量时，计算器不分配服务副本；若仍需热备，可计入平台保留量。</p>
+<p>多模型服务应分别计算副本池，再相加；只有实测支持混部共享时才能假设资源池化。PD 分离则要一起 profile prefill pool、decode pool 与 KV transfer。不能拿“总 tokens/s 除以单卡宣传吞吐”代替这一步。</p>
+<p>KV 显存也是 admission constraint。PagedAttention 改善分配效率，输入输出增长仍要存状态。Little's law，即 <code>并发请求数 ≈ 到达率 × 请求驻留时间</code>，可以核对稳态流量，但不能保证突发场景的尾部容量。<sup class="citation" id="cite-pagedattention-1"><a href="#ref-pagedattention" aria-label="参考文献 4: Efficient Memory Management for Large Language Model Serving with PagedAttention">[4]</a></sup></p>
+<h2 id="allocation">一次具体的卡量分配</h2>
+<p>使用以下<strong>假设输入</strong>：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>数值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>总卡量</td>
+<td>256 张 H100 SXM</td>
+</tr>
+<tr>
+<td>Serving replica</td>
+<td>每组 8 张卡</td>
+</tr>
+<tr>
+<td>峰值到达率</td>
+<td>24 requests/s</td>
+</tr>
+<tr>
+<td>满足所选 SLO 的单 replica 容量</td>
+<td>4 requests/s</td>
+</tr>
+<tr>
+<td>运行余量</td>
+<td>使用该容量的 80%</td>
+</tr>
+<tr>
+<td>故障 reserve</td>
+<td>一个完整 replica</td>
+</tr>
+<tr>
+<td>其他平台保留量</td>
+<td>8 张，用于评测、部署工作或其他承诺用途</td>
+</tr>
+<tr>
+<td>训练分配粒度</td>
+<td>8 张</td>
+</tr>
+</tbody>
+</table></div>
+<p>计算为 <code>ceil(24 / (0.8 × 4)) + 1 = 9</code> 个 replicas，也就是 <strong>72 张推理卡</strong>。再扣掉独立的 8 张平台 reserve，<strong>176 张留给训练</strong>。</p>
+<p>训练组大小为 <code>g_t</code> 时：</p>
+<div class="math-block">G_{\mathrm{train}}=
+g_t\left\lfloor
+\frac{G_{\mathrm{total}}-G_{\mathrm{serve}}-G_{\mathrm{platform}}}{g_t}
+\right\rfloor.</div>
+
+<p>只有分子非负时才能这样分配；否则连 serving 方案都不可行。取整也可能留下不足一个训练组的闲置卡。算例中的 176 张可以组成 22 个八卡节点，但仍假设这些节点具备所需互联和 placement 条件。</p>
+<p>保持其他假设不变：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>峰值 requests/s</th>
+<th>推理卡数</th>
+<th>训练卡数</th>
+<th>按后文计算假设，30 天训练 1T tokens 的 dense 参数上限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>12</td>
+<td>40</td>
+<td>208</td>
+<td>32.0B</td>
+</tr>
+<tr>
+<td>24</td>
+<td>72</td>
+<td>176</td>
+<td>27.1B</td>
+</tr>
+<tr>
+<td>48</td>
+<td>128</td>
+<td>120</td>
+<td>18.5B</td>
+</tr>
+<tr>
+<td>96</td>
+<td>248</td>
+<td>0</td>
+<td>没有训练配额</td>
+</tr>
+<tr>
+<td>120</td>
+<td>需要 312</td>
+<td>不可行</td>
+<td>推理加保留量超过总卡数</td>
+</tr>
+</tbody>
+</table></div>
+<p>流量变化时，需要重新计算分卡。在这组假设下，24 requests/s 看着很宽裕的比例，到 96 requests/s 时就凑不出训练 gang 了。</p>
+<h2 id="compute">把可用时间转换成有效模型计算</h2>
+<p>对于同构设备和稳定配额：</p>
+<div class="math-block">C_{\mathrm{available}}=
+G_{\mathrm{train}}F_{\mathrm{peak}}\,
+\mathrm{MFU}_{\mathrm{active}}\,u_{\mathrm{time}}\,T.</div>
+
+<p><code>F_peak</code> 要用目标精度的 <strong>dense</strong> 峰值。<code>MFU_active</code> 表示活跃训练阶段的有效模型 FLOPs 相对峰值的比例；<code>u_time</code> 负责这些实测 active steps 之外的不可用窗口、checkpoint/restart 间隙等停机时间。</p>
+<p>相乘这些系数之前，需要核对 MFU 的测量区间。它若已经包含同一段停机，再打利用率折扣就是扣两遍。分子也必须和后面的训练工作量一致：重计算可能已经压低 MFU，再通过 work multiplier 算一次，就重复计算了这部分开销。</p>
+<p>NVIDIA 的 H100 SXM BF16 Tensor Core 规格带有 sparsity 脚注。本文使用约 <strong>989 TFLOP/s 的 dense BF16</strong>，不是约 1,979 TFLOP/s 的 sparse 数字。实际持续性能要由目标模型与并行配置测出。<sup class="citation" id="cite-h100-spec-1"><a href="#ref-h100-spec" aria-label="参考文献 5: H100 GPU">[5]</a></sup></p>
+<p>假设 active MFU 为 40%，可用时间比例为 90%，训练期限 30 天：</p>
+<div class="math-block">C=176\times989\cdot10^{12}\times0.40\times0.90
+\times(30\times86400)
+=1.6242\cdot10^{23}\ \mathrm{FLOPs}.</div>
+
+<p>如果卡量随时间变化，应对各窗口的有效吞吐积分。相同的总 GPU-hours，在资源碎片化、反复抢占，或不足以组成 model-parallel gang 时，未必完成相同进度。异构卡池也要用校准过的组级吞吐，直接相加厂商峰值，会忽略 straggler 和通信开销。</p>
+<h2 id="parameters">先指定数据预算，再反推参数量</h2>
+<p>Dense Transformer 常用的参数乘法近似是：</p>
+<div class="math-block">C_{\mathrm{required}}\approx 6ND.</div>
+
+<p>它大约对应一次 forward 加两份 backward 矩阵乘法。长上下文 attention 另有成本，见<a href="sparse-attention-cost.zh.html#flops">注意力成本模型</a>。计算器为此保留显式修正项 <code>κ ≥ 1</code>：</p>
+<div class="math-block">N_{\mathrm{compute}}=\frac{C_{\mathrm{available}}}{6\kappa D}.</div>
+
+<p>修正项和 MFU 的分子口径必须一致。若 MFU 本来就是拿 6ND proxy 除以实测耗时得到的，它已经吸收了遗漏工作的时间代价，就不能再通过 <code>κ</code> 扣一次。进入候选模型筛选后，优先采用直接测得的 tokens/s。</p>
+<p>当 <strong>D = 1T tokens、κ = 1</strong> 时，得到 <strong>27.07B dense parameters</strong>。这是这些假设下的计算筛选上限，不是已经验证可跑的配置。70B 模型训练同样的 1T tokens，则需要 <strong>77.58 天</strong>，尚未加入输入没有涵盖的其他成本。</p>
+<p>如果数据量也可以决策，另设 <code>D = ρN</code>：</p>
+<div class="math-block">N_{\rho}=\sqrt{\frac{C_{\mathrm{available}}}{6\kappa\rho}},
+\qquad D_\rho=\rho N_\rho.</div>
+
+<p>Chinchilla 研究说明，模型与数据应一起分配计算预算。示意性地取 <strong>ρ = 20 tokens/parameter</strong>，得到 <strong>36.79B 参数、735.80B tokens</strong>。20 不是普适的数据下限、固定最优值或质量保证。这里是<strong>两个不同方案</strong>：固定 1T 数据的 27.07B，与改变数据预算后的 36.79B；不能把两个数字当成同一训练任务的独立约束，再机械取较小值。<sup class="citation" id="cite-chinchilla-1"><a href="#ref-chinchilla" aria-label="参考文献 6: Training Compute-Optimal Large Language Models">[6]</a></sup></p>
+<p>参数上限只有结合数据或能力要求才有意义。Token 的质量、重复度和领域覆盖不同，只做一次 optimizer step 在形式上也算训练，却无法说明模型是否有用。</p>
+<h2 id="memory">检查每个 rank 的显存，不只加总 HBM</h2>
+<p>先指定一种 mixed-precision Adam 布局：BF16 weights 2 bytes、BF16 gradients 2 bytes、FP32 master weights 4 bytes、两份 FP32 moments 8 bytes，合计 <strong>16 bytes/parameter</strong>，尚不含 activation 和 buffers。FP32 gradients、其他 optimizer 或 offload 都会改变它。</p>
+<p>在均衡的 tensor/pipeline partitioning 下，记 <code>p = TP × PP</code>、<code>d = DP</code>。每卡的理想化 model-state 显存为：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>Sharding</th>
+<th>本地模型分区每参数占用字节</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>无 ZeRO</td>
+<td>16</td>
+</tr>
+<tr>
+<td>ZeRO-1</td>
+<td><code>4 + 12/d</code></td>
+</tr>
+<tr>
+<td>ZeRO-2</td>
+<td><code>2 + 14/d</code></td>
+</tr>
+<tr>
+<td>ZeRO-3</td>
+<td><code>16/d</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>把系数乘以 <code>N/p</code>。ZeRO 各阶段依次切分 optimizer state、gradients、parameters，也会改变通信和临时 materialization；上面的静态状态公式不预测这些代价。<sup class="citation" id="cite-zero-1"><a href="#ref-zero" aria-label="参考文献 7: ZeRO: Memory Optimizations Toward Training Trillion Parameter Models">[7]</a></sup></p>
+<p>176 张训练卡选择 <strong>TP = 8、PP = 1、DP = 22</strong>，使用 ZeRO-1。假设 profile 后，扣除 activation、workspace 和安全余量，每个 rank 还可以拿 <strong>40 GiB 存 model state</strong>：</p>
+<div class="math-block">N_{\mathrm{state}}=
+\frac{40\cdot2^{30}\cdot8}{4+12/22}
+=75.59\cdot10^9.</div>
+
+<p>状态容量上限大于 27.07B 的计算上限，因此<strong>在该假设布局下</strong>，先卡住的是时限内计算预算。相同显存预算不使用 ZeRO 时，状态上限只有 <strong>21.47B</strong>。</p>
+<p>实际可行性还要看最大显存 rank、最大 gathered layer、optimizer/update 峰值、activation shape、pipeline 不均衡与并行维度整除。Megatron 的分析说明，TP、PP、DP 必须结合拓扑与调度选择。整个集群的“空闲 HBM 总和”并不足够。<sup class="citation" id="cite-megatron-scaling-1"><a href="#ref-megatron-scaling" aria-label="参考文献 8: Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM">[8]</a></sup></p>
+<p><code>min(计算上限, 模型状态上限)</code> 可以用于初筛。随后按目标 sequence length、microbatch 和 checkpointing 跑一段预热后的代表性训练，用 step time 与 peak memory 替换粗略边界。</p>
+<h2 id="calculator">调整假设，也检查不可行的情况</h2>
+<section class="experiment fleet-experiment" data-demo="fleet-budget" aria-labelledby="fleet-title">
+<span class="evidence-label">带前提的规划算术</span>
+<h3 id="fleet-title">先满足服务，再计算训练预算。</h3>
+<p class="experiment-intro">默认值复现文章的 256 张 H100 假设算例。请用实测替换服务容量和 MFU。40 GiB 状态预算指扣除 activation、buffer 与安全余量后剩下的空间。</p>
+<div class="fleet-inputs js-only"><fieldset><legend>推理服务与总卡量</legend><div class="fleet-field-grid"><label><span>总卡数</span><input name="totalGpus" type="number" value="256" min="1" max="1000000" step="1" required></label><label><span>每个推理副本的卡数</span><input name="replicaGpus" type="number" value="8" min="1" max="1000000" step="1" required></label><label><span>峰值 requests/s</span><input name="peakRps" type="number" value="24" min="0" max="1000000" step="any" required></label><label><span>单副本 SLO 容量（requests/s）</span><input name="replicaRps" type="number" value="4" min="0" max="1000000" step="any" required></label><label><span>使用容量比例（%）</span><input name="margin" type="number" value="80" min="0" max="100" step="any" required></label><label><span>故障保留副本数</span><input name="failureReplicas" type="number" value="1" min="0" max="1000000" step="1" required></label><label><span>其他平台保留卡数</span><input name="platformGpus" type="number" value="8" min="0" max="1000000" step="1" required></label></div></fieldset><fieldset><legend>训练时间与有效计算</legend><div class="fleet-field-grid"><label><span>训练期限（天）</span><input name="days" type="number" value="30" min="0" max="1000000" step="any" required></label><label><span>单卡 dense 峰值（TFLOP/s）</span><input name="peakTflops" type="number" value="989" min="0" max="1000000" step="any" required></label><label><span>活跃训练 MFU（%）</span><input name="mfu" type="number" value="40" min="0" max="100" step="any" required></label><label><span>可用时间比例（%）</span><input name="availability" type="number" value="90" min="0" max="100" step="any" required></label><label><span>固定数据预算（T tokens）</span><input name="tokensT" type="number" value="1" min="0" max="1000000" step="any" required></label><label><span>计算修正系数 κ</span><input name="workMultiplier" type="number" value="1" min="1" max="1000000" step="any" required></label><label><span>另一方案的 tokens/parameter</span><input name="tokensPerParam" type="number" value="20" min="0" max="1000000" step="any" required></label></div></fieldset><fieldset><legend>并行布局与模型状态显存</legend><div class="fleet-field-grid"><label><span>Tensor parallel（TP）</span><input name="tp" type="number" value="8" min="1" max="1000000" step="1" required></label><label><span>Pipeline parallel（PP）</span><input name="pp" type="number" value="1" min="1" max="1000000" step="1" required></label><label><span>每 rank 模型状态预算（GiB）</span><input name="stateGib" type="number" value="40" min="0" max="1000000" step="any" required></label><label><span>ZeRO 状态切分</span><select name="zero"><option value="0">无 ZeRO</option><option value="1" selected>ZeRO-1</option><option value="2">ZeRO-2</option><option value="3">ZeRO-3</option></select></label></div></fieldset></div>
+<div class="demo-presets"><button type="button" data-fleet-preset="base">恢复算例</button><button type="button" data-fleet-preset="double">流量翻倍</button><button type="button" data-fleet-preset="full">没有训练余量</button><button type="button" data-fleet-preset="over">服务卡量不足</button></div>
+<div class="metric-grid fleet-allocation" role="status" aria-live="polite"><div><strong data-result="serving">72</strong><span>所需推理卡数，含故障保留</span></div><div><strong data-result="platform">8</strong><span>其他平台保留卡数</span></div><div><strong data-result="training">176</strong><span>训练卡数</span></div><div><strong data-result="stranded">0</strong><span>不足训练组而闲置的卡数</span></div></div>
+<div class="fleet-bar" aria-hidden="true"><span data-fleet-bar="serving" style="width:28.125%"></span><span data-fleet-bar="platform" style="width:3.125%"></span><span data-fleet-bar="training" style="width:68.75%"></span><span data-fleet-bar="stranded" style="width:0%"></span></div>
+<p class="experiment-explanation" data-result="status" role="status" aria-live="polite">9 个服务副本；TP 8 × PP 1 × DP 22；有效模型计算预算 1.624 × 10²³ FLOPs。固定数据方案先受计算预算限制。</p>
+<div class="metric-grid fleet-bounds" role="status" aria-live="polite"><div><strong data-result="compute">27.07B</strong><span>固定数据量的计算上限</span></div><div><strong data-result="state">75.59B</strong><span>理想化模型状态上限</span></div><div><strong data-result="screened">27.07B</strong><span>两项约束的较小值</span></div><div><strong data-result="ratio">36.79B</strong><span>按数据比的另一方案，受状态预算限制</span></div><div><strong data-result="ratioTokens">735.80B</strong><span>另一方案的训练 tokens</span></div><div><strong data-result="days70">77.58</strong><span>70B 在固定数据量下的纯计算天数</span></div></div>
+<p class="experiment-footnote">仅用于 dense 全参数预训练；假设同构设备、均衡 TP/PP、CP=1，以及理想化 ZeRO 模型状态切分。采用 BF16 weights/gradients、FP32 master weights/Adam moments。数据比方案改变数据预算，不是固定数据任务的另一条约束。70B 天数未检查显存可行性。未模拟任务质量、排队、activation、拓扑或硬件性能。MFU 与 κ 必须采用一致的 FLOP 口径。</p>
+</section>
+
+<p>统一单位为十进制 <strong>B = 10⁹ 参数</strong>、<strong>T = 10¹² tokens</strong>，以及二进制 <strong>GiB = 2³⁰ bytes</strong>；TFLOP/s 使用 10¹² FLOP/s。Attention/work multiplier 默认设为 1，让算例明确展示简单 6ND 估算。</p>
+<p>可下载<a href="resources/gpu_budget.py">独立 Python 计算器</a>，只依赖标准库，采用相同假设，输出分卡结果和两种参数量估计。它只做算术，不会提交训练任务或压测硬件。</p>
+<pre><code>python gpu_budget.py --total-gpus 256 --peak-rps 24 \
+  --replica-rps 4 --replica-gpus 8 --days 30 --tokens-t 1
+</code></pre>
+<p><code>--help</code> 可以查看全部参数。把 workload profile、实测 training step 和输出一起保存，可以复查规划决定。以后流量、软件或目标模型变化，就能回头检查这些输入。</p>
+<h2 id="variants">MoE、Loops 和微调的估算方式</h2>
+<p>MoE 的 <strong>total parameters</strong> 主要决定权重与 optimizer 驻留，<strong>activated computation</strong> 更接近算术成本；shared experts、attention、routing 和 expert imbalance 还要另算。200B 总参数、20B 激活的 MoE，计算开销和模型状态显存需要分别估算，不能混用两个参数量。Expert parallel 也会改变每份状态所属的 DP group。</p>
+<p>Looped model 的权重绑定减少唯一参数存储，重复 core visits 仍执行计算，并可能保留各自状态。“计算等效 dense size”既不是 checkpoint 大小，也不是知识容量保证。</p>
+<p>SFT 与 continued pretraining 的增量数据量可能小得多，但 base model 仍占显存。LoRA 节省可训练参数的 optimizer state；forward、经过 frozen backbone 的大量 backward、activation 与 base weights 仍在。把 adapter 参数量直接代入 <code>6ND</code> 是错误的。</p>
+<p>这与<a href="latent-reasoning.zh.html">latent reasoning 实现指南</a>和<a href="looped-transformers.zh.html">Looped Transformer 成本分析</a>直接相连。</p>
+<h2 id="rl">如果“推理”指 RL rollout，要改用流水线模型</h2>
+<p>如果“推理”指 RL rollout，需要使用另一种分配模型。线上流量有服务承诺，rollout 则向学习流水线供数据。流水线还要付 learner update、reward/verifier、可能的 reference/critic、环境和权重同步的成本。前面的 dense pretraining 预算没有算过它们。</p>
+<p>HybridFlow/verl 专门研究 generation 与 training 之间的 placement 和 actor resharding。Colocation 可以跨阶段复用显存，独立池可以重叠工作，也可能复制状态或引入传输；最佳分配依赖具体 dataflow。<sup class="citation" id="cite-hybridflow-1"><a href="#ref-hybridflow" aria-label="参考文献 9: HybridFlow: A Flexible and Efficient RLHF Framework">[9]</a></sup></p>
+<p>同步 iteration 应把有依赖的阶段时间逐项列出来。异步流水线可以先用下面的速率平衡条件：</p>
+<div class="math-block">G_r q_r\approx\frac{G_\ell q_\ell}{e}.</div>
+
+<p><code>q_r</code> 是每卡每秒生成的 rollout tokens，<code>q_ℓ</code> 是 learner 每卡每秒处理的 tokens，<code>e</code> 是每个新 token 被 learner 重用的遍数。使用前先把 prompt 工作量与 masking 换算成一致的 token-work 单位。</p>
+<p>作为<strong>假设速率算例</strong>，取 <code>q_r = 20</code>、<code>q_ℓ = 400</code>、<code>e = 4</code>，得到 <code>G_r/G_ℓ ≈ 5</code>。176 张按八卡分组，可以用 144 张 rollout、32 张 learner，对应 <strong>2,880 与 3,200 fresh-token equivalents/s</strong>，尚未加入辅助阶段。这不是实测单卡 benchmark，也不是普适推荐比例。</p>
+<p>随后还要检查 reward 吞吐、环境延迟、rollout 长度尾部、权重同步流量、policy staleness 上限和实际显存 placement。如果 pipeline 同步执行，只平衡重叠速率还不够，应比较包含 resharding 的整轮耗时。也不能一边把 serving reserve 借给训练，一边继续把它记作随时可用的 failover 容量。</p>
+<h2 id="elastic">借用空闲推理卡的条件</h2>
+<p>弹性策略可以保留稳定训练核心，再把非高峰资源借给可 checkpoint 的任务、数据生成、评测或专门辅助计算。回收延迟与 checkpoint/restart 要计入预算，也要测共享资源时的 serving SLO。算术单元空闲，不代表 HBM 带宽和网络也空闲。</p>
+<p>近期 ZO-Curv 很有启发：forward-only 设备估计 curvature，另一侧继续 first-order training。论文研究 125M–1.5B 模型，主要时间指标计算 training critical path，排除了并发 curvature evaluation；另报告了八卡 H100 节点上 <strong>4 张 learner 加 4 张 forward-only pool</strong> 的拆分实验。<sup class="citation" id="cite-zo-curv-2026-1"><a href="#ref-zo-curv-2026" aria-label="参考文献 10: Accelerating LLM Pretraining with Zeroth-Order Curvature on Idle Serving Compute">[10]</a></sup></p>
+<p>这项结果说明的是达到目标 loss 的耗时。卡池层面还需要比较另一项指标：相对于全部设备做普通训练，总 GPU 时间如何变化。线上 serving 还需要干扰测试。原本会闲着的容量，也可以有回收成本和期限。</p>
+<h2 id="decision">按真正会上线的模型，重算一次分卡</h2>
+<p>如果新模型以后也服务这份 workload，它的 serving 需求还会反过来影响分卡。每个候选规模、架构和数据预算，都要有自己的 <code>q_SLO(N)</code> 与 serving footprint。重算剩余训练配额，再查期限。小模型的请求容量，不能替大模型未来的分卡方案作保证。</p>
+<p>Beyond Chinchilla-Optimal 把 inference demand 加入目标，发现一些情况下更适合训练更小、数据更多的模型。其长数据比实验也提醒：不能把 scaling fit 任意外推到拟合区间之外。训练计算最优，与整个生命周期成本最优，是不同目标。<sup class="citation" id="cite-beyond-chinchilla-1"><a href="#ref-beyond-chinchilla" aria-label="参考文献 11: Beyond Chinchilla-Optimal:Accounting for Inference in Language Model Scaling Laws">[11]</a></sup></p>
+<p>最终可以保留几组候选配置：每组包含模型、数据、服务副本数、并行布局、预计完成时间、峰值显存、实测质量和不确定范围。扫流量、active MFU、可用时段和输出长度；attention、quantization、speculation 或 loop count 变化后重新 profile，因为 serving capacity 会反过来改变卡量分配。</p>
+<p>对本文明确列出的假设，算术答案是：<strong>72 张推理卡、8 张平台保留、176 张训练卡；30 天训练 1T tokens，大约对应 27.1B dense 参数的计算上限。</strong> 实际分卡方案仍需用选定模型的流量回放和训练 profile 确认。</p><section class="references" aria-labelledby="references"><h2 id="references">参考文献</h2><ol><li id="ref-distserve"><a class="ref-title" href="https://arxiv.org/html/2401.09670v3">DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving</a> · 2024 <a class="ref-back" href="#cite-distserve-1" aria-label="返回正文引用 1.1">↩</a></li><li id="ref-sarathi-serve"><a class="ref-title" href="https://arxiv.org/html/2403.02310v2">Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve</a> · 2024 <a class="ref-back" href="#cite-sarathi-serve-1" aria-label="返回正文引用 2.1">↩</a></li><li id="ref-confluxserve-2026"><a class="ref-title" href="https://arxiv.org/html/2610.37810v1">ConfluxServe: Reconciling Resource Utilization and Parallelism Efficiency across Prefill and Decode in LLM Serving</a> · 2026 <a class="ref-back" href="#cite-confluxserve-2026-1" aria-label="返回正文引用 3.1">↩</a></li><li id="ref-pagedattention"><a class="ref-title" href="https://arxiv.org/pdf/2309.06180v1">Efficient Memory Management for Large Language Model Serving with PagedAttention</a> · 2023 <a class="ref-back" href="#cite-pagedattention-1" aria-label="返回正文引用 4.1">↩</a></li><li id="ref-h100-spec"><a class="ref-title" href="https://www.nvidia.com/en-us/data-center/h100/">H100 GPU</a> · Accessed 2026 <a class="ref-back" href="#cite-h100-spec-1" aria-label="返回正文引用 5.1">↩</a></li><li id="ref-chinchilla"><a class="ref-title" href="https://arxiv.org/pdf/2203.15556v1">Training Compute-Optimal Large Language Models</a> · 2022 <a class="ref-back" href="#cite-chinchilla-1" aria-label="返回正文引用 6.1">↩</a></li><li id="ref-zero"><a class="ref-title" href="https://arxiv.org/pdf/1910.02054">ZeRO: Memory Optimizations Toward Training Trillion Parameter Models</a> · 2019 <a class="ref-back" href="#cite-zero-1" aria-label="返回正文引用 7.1">↩</a></li><li id="ref-megatron-scaling"><a class="ref-title" href="https://arxiv.org/pdf/2104.04473v1">Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM</a> · 2021 <a class="ref-back" href="#cite-megatron-scaling-1" aria-label="返回正文引用 8.1">↩</a></li><li id="ref-hybridflow"><a class="ref-title" href="https://arxiv.org/html/2409.19256v2">HybridFlow: A Flexible and Efficient RLHF Framework</a> · 2024 <a class="ref-back" href="#cite-hybridflow-1" aria-label="返回正文引用 9.1">↩</a></li><li id="ref-zo-curv-2026"><a class="ref-title" href="https://arxiv.org/html/2611.02688v2">Accelerating LLM Pretraining with Zeroth-Order Curvature on Idle Serving Compute</a> · 2026 <a class="ref-back" href="#cite-zo-curv-2026-1" aria-label="返回正文引用 10.1">↩</a></li><li id="ref-beyond-chinchilla"><a class="ref-title" href="https://arxiv.org/html/2401.00448v3">Beyond Chinchilla-Optimal:Accounting for Inference in Language Model Scaling Laws</a> · 2023 <a class="ref-back" href="#cite-beyond-chinchilla-1" aria-label="返回正文引用 11.1">↩</a></li></ol></section><nav class="article-end" aria-label="更多文章"><a href="sparse-attention-cost.zh.html"><small>上一篇</small>稀疏注意力：训练与推理成本</a><a href="slime-verl.zh.html"><small>下一篇</small>slime 与 verl：调度、Policy Lag 和恢复</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.zh.xml">RSS</a></footer></body></html>

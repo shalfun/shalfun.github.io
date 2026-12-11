@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="attention-cost" aria-labelledby="attention-cost-title">
+<span class="evidence-label">包含新增开销的 Amdahl 模型</span>
+<h3 id="attention-cost-title">Kernel 快 8 倍，整体可能只快 1.37 倍。</h3>
+<p class="experiment-intro">把 baseline 总时间归一化为 1。只有 attention 部分加速，selection 与搬运增加新工作。</p>
+<div class="experiment-controls"><label><span>Attention 占 baseline 耗时比例<output data-value="share">40%</output></span><input aria-label="Attention 占 baseline 耗时比例" name="share" type="range" min="0" max="100" step="5" value="40"></label><label><span>Attention kernel 加速倍数<output data-value="kernel">8×</output></span><input aria-label="Attention kernel 加速倍数" name="kernel" type="range" min="1" max="32" step="1" value="8"></label><label><span>新增开销 / baseline 总耗时<output data-value="overhead">8%</output></span><input aria-label="新增开销 / baseline 总耗时" name="overhead" type="range" min="0" max="50" step="1" value="8"></label></div>
+<div class="metric-grid " role="status" aria-live="polite"><div><strong data-result="time">0.730×</strong><span>新总耗时 / baseline</span></div><div><strong data-result="speed">1.37×</strong><span>本算例中的端到端加速</span></div><div><strong data-result="saving">27.0%</strong><span>耗时降幅；负数表示更慢</span></div></div>
+<p class="experiment-explanation" data-result="detail">0.60 未变化部分 + 0.05 attention + 0.08 新开销 = 0.73 总时间。</p>
+<p class="experiment-footnote">假设阶段耗时可加，batch、其他工作与任务质量固定。不预测排队，也不预测更大 batch 带来的容量变化。</p>
+</section>

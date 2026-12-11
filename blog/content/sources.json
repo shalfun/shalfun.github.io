@@ -1,0 +1,1345 @@
+{
+  "gpt3": {
+    "title": "Language Models are Few-Shot Learners",
+    "url": "https://arxiv.org/html/2005.14165v4",
+    "year": "2020"
+  },
+  "instructgpt": {
+    "title": "Training language models to follow instructions with human feedback",
+    "url": "https://arxiv.org/html/2203.02155v1",
+    "year": "2022"
+  },
+  "gpt4": {
+    "title": "GPT-4 Technical Report",
+    "url": "https://arxiv.org/html/2303.08774v6",
+    "year": "2023"
+  },
+  "gpt4o": {
+    "title": "GPT-4o System Card",
+    "url": "https://arxiv.org/html/2410.21276v1",
+    "year": "2024"
+  },
+  "o1-report": {
+    "title": "OpenAI o1 System Card",
+    "url": "https://arxiv.org/html/2412.16720v1",
+    "year": "2024"
+  },
+  "gpt5": {
+    "title": "GPT-5 System Card",
+    "url": "https://deploymentsafety.openai.com/gpt-5",
+    "year": "2025"
+  },
+  "gpt-oss": {
+    "title": "gpt-oss-120b & gpt-oss-20b Model Card",
+    "url": "https://arxiv.org/html/2508.10925v1",
+    "year": "2025"
+  },
+  "gpt6": {
+    "title": "GPT-6.2 System Card",
+    "url": "https://deploymentsafety.openai.com/gpt-6-2-astra-sol",
+    "year": "2026"
+  },
+  "constitutional": {
+    "title": "Constitutional AI: Harmlessness from AI Feedback",
+    "url": "https://arxiv.org/html/2212.08073v1",
+    "year": "2022"
+  },
+  "claude3": {
+    "title": "Introducing the next generation of Claude",
+    "url": "https://www.anthropic.com/news/claude-3-family",
+    "year": "2024"
+  },
+  "claude-current": {
+    "title": "Claude Fable 5.2 and Claude Mythos 5.2 System Card",
+    "url": "https://assets.claude.com/27d60918d218125e7504bc7354c4b4626ec56b11.pdf",
+    "year": "2026"
+  },
+  "anthropic-evals": {
+    "title": "Demystifying evals for AI agents",
+    "url": "https://www.anthropic.com/research/demystifying-evals-for-ai-agents",
+    "year": "2026"
+  },
+  "anthropic-context": {
+    "title": "Effective context engineering for AI agents",
+    "url": "https://www.anthropic.com/research/effective-context-engineering-for-ai-agents",
+    "year": "2025"
+  },
+  "gemini1": {
+    "title": "Gemini: A Family of Highly Capable Multimodal Models",
+    "url": "https://arxiv.org/html/2312.11805v5",
+    "year": "2023"
+  },
+  "gemini15": {
+    "title": "Gemini 1.5: Unlocking multimodal understanding across millions of tokens of context",
+    "url": "https://arxiv.org/html/2403.05530v5",
+    "year": "2024"
+  },
+  "gemini25": {
+    "title": "Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities",
+    "url": "https://arxiv.org/html/2507.06261v1",
+    "year": "2025"
+  },
+  "gemini3": {
+    "title": "Gemini 3 Pro Model Card",
+    "url": "https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-Pro-Model-Card.pdf",
+    "year": "2025 / updated 2026"
+  },
+  "meta-llama3": {
+    "title": "The Llama 3 Herd of Models",
+    "url": "https://arxiv.org/html/2407.21783v3",
+    "year": "2024"
+  },
+  "meta-llama4": {
+    "title": "Llama 4 Model Card",
+    "url": "https://github.com/meta-llama/llama-models/blob/main/models/llama4/MODEL_CARD.md",
+    "year": "2025"
+  },
+  "chameleon": {
+    "title": "Chameleon: Mixed-Modal Early-Fusion Foundation Models",
+    "url": "https://arxiv.org/html/2405.09818v1",
+    "year": "2024"
+  },
+  "transfusion": {
+    "title": "Transfusion: Predict the Next Token and Diffuse Images with One Multi-Modal Model",
+    "url": "https://arxiv.org/html/2408.11039v1",
+    "year": "2024"
+  },
+  "muse-spark": {
+    "title": "Introducing Muse Spark: MSL’s First Model, Purpose-Built to Prioritize People",
+    "url": "https://about.fb.com/news/2026/04/introducing-muse-spark-meta-superintelligence-labs/",
+    "year": "2026"
+  },
+  "muse-spark11": {
+    "title": "Meta AI Doesn’t Just Think, It Acts",
+    "url": "https://about.fb.com/news/2026/07/meta-ai-muse-spark-doesnt-just-think-it-acts/",
+    "year": "2026"
+  },
+  "muse-open": {
+    "title": "Muse Spark Open — Meta OSS Cookbook",
+    "url": "https://github.com/meta-models/meta-oss-cookbook/tree/main/muse-spark",
+    "year": "2026"
+  },
+  "muse-mega": {
+    "title": "SGLang Muse Mega",
+    "url": "https://github.com/facebookresearch/sgl-muse-mega",
+    "year": "2026"
+  },
+  "muse-wonder": {
+    "title": "Introducing Muse Wonder and Muse Wonder Full: Frontier Models for Agents",
+    "url": "https://about.fb.com/news/2026/10/introducing-muse-wonder-models/",
+    "year": "2026"
+  },
+  "kimi15": {
+    "title": "Kimi k1.5: Scaling Reinforcement Learning with LLMs",
+    "url": "https://arxiv.org/html/2501.12599v1",
+    "year": "2025"
+  },
+  "kimi2": {
+    "title": "Kimi K2: Open Agentic Intelligence",
+    "url": "https://arxiv.org/html/2507.20534v1",
+    "year": "2025"
+  },
+  "kimi25": {
+    "title": "Kimi K2.5: Visual Agentic Intelligence",
+    "url": "https://raw.githubusercontent.com/MoonshotAI/Kimi-K2.5/master/tech_report.pdf",
+    "year": "2026"
+  },
+  "kimi3": {
+    "title": "Kimi K3 Technical Report",
+    "url": "https://arxiv.org/html/2607.24653v1",
+    "year": "2026"
+  },
+  "deepseek-v2": {
+    "title": "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model",
+    "url": "https://arxiv.org/html/2405.04434v5",
+    "year": "2024"
+  },
+  "deepseek-v3": {
+    "title": "DeepSeek-V3 Technical Report",
+    "url": "https://arxiv.org/html/2412.19437v2",
+    "year": "2024"
+  },
+  "deepseekmath": {
+    "title": "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models",
+    "url": "https://arxiv.org/html/2402.03300v2",
+    "year": "2024"
+  },
+  "deepseek-r1": {
+    "title": "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning",
+    "url": "https://arxiv.org/html/2501.12948v1",
+    "year": "2025"
+  },
+  "deepseek32": {
+    "title": "DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models",
+    "url": "https://arxiv.org/html/2512.02556v1",
+    "year": "2025"
+  },
+  "deepseek-v4": {
+    "title": "DeepSeek-V4 Technical Report",
+    "url": "https://arxiv.org/html/2606.19348v1",
+    "year": "2026"
+  },
+  "januspro": {
+    "title": "Janus-Pro: Unified Multimodal Understanding and Generation with Data and Model Scaling",
+    "url": "https://arxiv.org/html/2501.17811v1",
+    "year": "2025"
+  },
+  "glm": {
+    "title": "GLM: General Language Model Pretraining with Autoregressive Blank Infilling",
+    "url": "https://arxiv.org/html/2103.10360v2",
+    "year": "2021"
+  },
+  "glm4": {
+    "title": "ChatGLM: A Family of Large Language Models from GLM-130B to GLM-4 All Tools",
+    "url": "https://arxiv.org/html/2406.12793v1",
+    "year": "2024"
+  },
+  "glm45": {
+    "title": "GLM-4.5: Agentic, Reasoning, and Coding (ARC) Foundation Models",
+    "url": "https://arxiv.org/html/2508.06471v1",
+    "year": "2025"
+  },
+  "glm5": {
+    "title": "GLM-5: from Vibe Coding to Agentic Engineering",
+    "url": "https://arxiv.org/html/2602.15763v1",
+    "year": "2026"
+  },
+  "minimax01": {
+    "title": "MiniMax-01: Scaling Foundation Models with Lightning Attention",
+    "url": "https://arxiv.org/pdf/2501.08313",
+    "year": "2025"
+  },
+  "minimax-m1": {
+    "title": "MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention",
+    "url": "https://arxiv.org/html/2506.13585v1",
+    "year": "2025"
+  },
+  "minimax2": {
+    "title": "MiniMax M2",
+    "url": "https://www.minimax.io/news/minimax-m2",
+    "year": "2025"
+  },
+  "minimax-sparse": {
+    "title": "MiniMax Sparse Attention",
+    "url": "https://arxiv.org/html/2606.13392v1",
+    "year": "2026"
+  },
+  "ernie3": {
+    "title": "ERNIE 3.0: Large-scale Knowledge Enhanced Pre-training for Language Understanding and Generation",
+    "url": "https://arxiv.org/pdf/2107.02137",
+    "year": "2021"
+  },
+  "ernie45": {
+    "title": "ERNIE 4.5 Technical Report",
+    "url": "https://raw.githubusercontent.com/PaddlePaddle/ERNIE/release/v1.5/docs/ERNIE_4_5_Technical_Report.pdf",
+    "year": "2025"
+  },
+  "ernie55": {
+    "title": "ERNIE 5.5 Flash Base",
+    "url": "https://ernie.baidu.com/release/ernie-5-5-flash-base/",
+    "year": "2026"
+  },
+  "ernie-vha": {
+    "title": "Virtual Head Attention",
+    "url": "https://arxiv.org/html/2610.17959v1",
+    "year": "2026"
+  },
+  "ernie-multi-router": {
+    "title": "Multi-View MoE: Letting Every Router Shape Expert Computation",
+    "url": "https://arxiv.org/html/2610.40577v1",
+    "year": "2026"
+  },
+  "ernie-echo": {
+    "title": "ECHO: Efficient Causal Self-Recursion Beyond Auxiliary Multi-Token Prediction",
+    "url": "https://arxiv.org/html/2610.24766v1",
+    "year": "2026"
+  },
+  "speculative": {
+    "title": "Fast Inference from Transformers via Speculative Decoding",
+    "url": "https://arxiv.org/html/2211.17192v2",
+    "year": "2023"
+  },
+  "speculative-deepmind": {
+    "title": "Accelerating Large Language Model Decoding with Speculative Sampling",
+    "url": "https://arxiv.org/html/2302.01318v1",
+    "year": "2023"
+  },
+  "eagle": {
+    "title": "EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty",
+    "url": "https://arxiv.org/html/2401.15077v2",
+    "year": "2024"
+  },
+  "eagle3": {
+    "title": "EAGLE-3: Scaling up Inference Acceleration of Large Language Models via Training-Time Test",
+    "url": "https://arxiv.org/html/2503.01840v1",
+    "year": "2025"
+  },
+  "medusa": {
+    "title": "Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads",
+    "url": "https://arxiv.org/html/2401.10774v3",
+    "year": "2024"
+  },
+  "test-compute": {
+    "title": "Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters",
+    "url": "https://arxiv.org/html/2408.03314v1",
+    "year": "2024"
+  },
+  "s1": {
+    "title": "s1: Simple test-time scaling",
+    "url": "https://arxiv.org/html/2501.19393v1",
+    "year": "2025"
+  },
+  "self-consistency": {
+    "title": "Self-Consistency Improves Chain of Thought Reasoning in Language Models",
+    "url": "https://arxiv.org/html/2203.11171v4",
+    "year": "2022"
+  },
+  "process-supervision": {
+    "title": "Let’s Verify Step by Step",
+    "url": "https://arxiv.org/html/2305.20050v1",
+    "year": "2023"
+  },
+  "search-r1": {
+    "title": "Search-R1: Training LLMs to Reason and Leverage Search Engines with Reinforcement Learning",
+    "url": "https://arxiv.org/html/2503.09516v1",
+    "year": "2025"
+  },
+  "retool": {
+    "title": "ReTool: Reinforcement Learning for Strategic Tool Use in LLMs",
+    "url": "https://arxiv.org/html/2504.11536v1",
+    "year": "2025"
+  },
+  "gspo": {
+    "title": "Group Sequence Policy Optimization",
+    "url": "https://arxiv.org/html/2507.18071v1",
+    "year": "2025"
+  },
+  "lost-middle": {
+    "title": "Lost in the Middle: How Language Models Use Long Contexts",
+    "url": "https://arxiv.org/html/2307.03172v3",
+    "year": "2023"
+  },
+  "ruler": {
+    "title": "RULER: What’s the Real Context Size of Your Long-Context Language Models?",
+    "url": "https://arxiv.org/html/2404.06654v3",
+    "year": "2024"
+  },
+  "memgpt": {
+    "title": "MemGPT: Towards LLMs as Operating Systems",
+    "url": "https://arxiv.org/html/2310.08560v2",
+    "year": "2023"
+  },
+  "titans": {
+    "title": "Titans: Learning to Memorize at Test Time",
+    "url": "https://arxiv.org/html/2501.00663v1",
+    "year": "2025"
+  },
+  "vllm-consistency-2026": {
+    "title": "Finish RL Training Faster: Bitwise-Consistent, High-Performance, Agent-Driven",
+    "url": "https://blog.vllm.ai/blog/2026-10-14-train-inference-consistency",
+    "year": "2026",
+    "publication_date": "2026-10-14"
+  },
+  "vllm-async-2026": {
+    "title": "Zero Mismatch, Simple Async RL: REINFORCE Zero, DeepSeek-V4.1 and Kimi K3.1",
+    "url": "https://blog.vllm.ai/blog/2026-11-06-zero-mismatch-async-rl",
+    "year": "2026",
+    "publication_date": "2026-11-06"
+  },
+  "vllm-adaptive-2026": {
+    "title": "Adaptive Verification Without a Confidence Head",
+    "url": "https://blog.vllm.ai/blog/2026-10-14-adaptive-verification-online-estimator",
+    "year": "2026",
+    "publication_date": "2026-10-14"
+  },
+  "vllm-epd-2026": {
+    "title": "Encoder Disaggregation in vLLM: Scaling Multimodal Serving with EPD",
+    "url": "https://blog.vllm.ai/blog/2026-11-11-encoder-disaggregation-epd",
+    "year": "2026",
+    "publication_date": "2026-11-11"
+  },
+  "verl-omni-2026": {
+    "title": "VeRL-Omni v0.3.0: Async Training and Broader Multimodal Post-Training",
+    "url": "https://blog.vllm.ai/blog/2026-11-06-verl-omni-v0-3-0",
+    "year": "2026",
+    "publication_date": "2026-11-06"
+  },
+  "vllm-muse-2026": {
+    "title": "Day 0 support for Muse Spark Open on vLLM",
+    "url": "https://blog.vllm.ai/blog/2026-10-15-muse-spark-open",
+    "year": "2026",
+    "publication_date": "2026-10-15"
+  },
+  "anthropic-memory-2026": {
+    "title": "The components of agent memory \\ Anthropic",
+    "url": "https://www.anthropic.com/research/components-of-agent-memory",
+    "year": "2026",
+    "publication_date": "2026-11-06"
+  },
+  "letta-memory-2026": {
+    "title": "Why Memory Isn't a Plugin",
+    "url": "https://www.letta.com/blog/why-memory-isnt-a-plugin/",
+    "year": "2026",
+    "publication_date": "2026-04-03"
+  },
+  "budget-internalization-2026": {
+    "title": "Budget Internalization: Fixed-Budget RLVR Trades Test-Time Scaling for In-Budget Accuracy",
+    "url": "https://arxiv.org/html/2611.26172v1",
+    "year": "2026",
+    "publication_date": "2026-11-19"
+  },
+  "agent-verifier-2026": {
+    "title": "Agent-as-a-Verifier: From Scores to Evidence forGeneral Verification",
+    "url": "https://arxiv.org/html/2611.34132v1",
+    "year": "2026",
+    "publication_date": "2026-11-25"
+  },
+  "raschka-effort-2026": {
+    "title": "Controlling Reasoning Effort in LLMs",
+    "url": "https://magazine.sebastianraschka.com/p/controlling-reasoning-effort-in-llms",
+    "year": "2026",
+    "publication_date": "2026-07-18"
+  },
+  "hiuni-2026": {
+    "title": "HiUni: Harmonizing Understanding and Generation in Shared Visual Space",
+    "url": "https://arxiv.org/html/2611.26107v1",
+    "year": "2026",
+    "publication_date": "2026-11-19"
+  },
+  "second-look-2026": {
+    "title": "Replay Before You Reply: Second-LookPrompting for Unified Multimodal Encoding",
+    "url": "https://arxiv.org/html/2611.30909v1",
+    "year": "2026",
+    "publication_date": "2026-11-23"
+  },
+  "sglang-omni-2026": {
+    "title": "Unified Runtime for Full-Duplex Interactive Intelligence with SGLang Omni",
+    "url": "https://www.sglang.ai/blog/omni-interactive-runtime",
+    "year": "2026",
+    "publication_date": "2026-10-20"
+  },
+  "textarena": {
+    "title": "TextArena",
+    "url": "https://arxiv.org/html/2504.11442v2",
+    "year": "2025",
+    "publication_date": "2025-04-15"
+  },
+  "mindgames-2026": {
+    "title": "MindGames: A Live Arena for Evaluating Social and Strategic Reasoning in Multi-Agent LLMs",
+    "url": "https://arxiv.org/html/2605.29512v1",
+    "year": "2026",
+    "publication_date": "2026-05-28"
+  },
+  "social-games-2026": {
+    "title": "Exploring Multi-Player Social Games as Verifiable Training Grounds for Large Language Models",
+    "url": "https://arxiv.org/html/2611.31821v1",
+    "year": "2026",
+    "publication_date": "2026-11-24"
+  },
+  "autoharness-2026": {
+    "title": "AutoHarness: improving LLM agents by automatically synthesizing a code harness",
+    "url": "https://arxiv.org/html/2603.03329v1",
+    "year": "2026",
+    "publication_date": "2026-02-10"
+  },
+  "ttsp-2026": {
+    "title": "Test-Time Self-Play: Scaling without a Verifier",
+    "url": "https://arxiv.org/html/2611.07367v1",
+    "year": "2026",
+    "publication_date": "2026-11-05"
+  },
+  "selfplay-perspective-2026": {
+    "title": "Toward LLM Self-Play Under Data Scarcity: Effectiveness, Generalizability, and Trustworthiness",
+    "url": "https://arxiv.org/html/2611.08908v1",
+    "year": "2026",
+    "publication_date": "2026-11-06"
+  },
+  "anthropic-containment-2026": {
+    "title": "How we contain Claude across products \\ Anthropic",
+    "url": "https://www.anthropic.com/research/how-we-contain-claude",
+    "year": "2026",
+    "publication_date": "2026-05-25"
+  },
+  "safety-evals-2026": {
+    "title": "Building strong safety evaluations \\ Anthropic",
+    "url": "https://www.anthropic.com/research/building-strong-safety-evaluations",
+    "year": "2026",
+    "publication_date": "2026-11-13"
+  },
+  "metr-monitor-2026": {
+    "title": "Red-Teaming OpenAI's Internal Agent Monitoring Systems - METR",
+    "url": "https://metr.org/blog/2026-10-22-red-teaming-openai-agent-monitoring/",
+    "year": "2026",
+    "publication_date": "2026-10-22"
+  },
+  "anthropic-harness-2026": {
+    "title": "Harness design for long-running apps \\ Anthropic",
+    "url": "https://www.anthropic.com/research/harness-design-long-running-apps",
+    "year": "2026",
+    "publication_date": "2026-03-24"
+  },
+  "infra-evals-2026": {
+    "title": "Infrastructure noise in agentic coding evals \\ Anthropic",
+    "url": "https://www.anthropic.com/research/infrastructure-noise",
+    "year": "2026",
+    "publication_date": "2026-02-05"
+  },
+  "raschka-harness-2026": {
+    "title": "Components of A Coding Agent - by Sebastian Raschka, PhD",
+    "url": "https://magazine.sebastianraschka.com/p/components-of-a-coding-agent",
+    "year": "2026",
+    "publication_date": "2026-04-04"
+  },
+  "forgetmenot-2026": {
+    "title": "ForgetMeNot: Auditing Memory Driven Privacy Risks in Commercial AI Agents",
+    "url": "https://arxiv.org/html/2611.29804v1",
+    "year": "2026",
+    "publication_date": "2026-11-22"
+  },
+  "raschka-architecture-2026": {
+    "title": "Recent Developments in LLM Architectures: KV Sharing, mHC, and Compressed Attention",
+    "url": "https://magazine.sebastianraschka.com/p/recent-developments-in-llm-architectures",
+    "year": "2026",
+    "publication_date": "2026-05-16"
+  },
+  "opd-thinking-machines": {
+    "title": "On-Policy Distillation - Thinking Machines Lab",
+    "url": "https://thinkingmachines.ai/blog/on-policy-distillation/",
+    "year": "2025",
+    "publication_date": "2025-10-27"
+  },
+  "cursor-harness-2026": {
+    "title": "Continually improving our agent harness · Cursor",
+    "url": "https://cursor.com/blog/continually-improving-agent-harness",
+    "year": "2026",
+    "publication_date": "2026-04-30"
+  },
+  "cursor-swarm-2026": {
+    "title": "Agent swarms and the new model economics · Cursor",
+    "url": "https://cursor.com/blog/agent-swarm-model-economics",
+    "year": "2026",
+    "publication_date": "2026-07-20"
+  },
+  "delegent-2026": {
+    "title": "Delegent: A Multi-Agent HarnessThat Reduces Cost without Sacrificing Performance",
+    "url": "https://arxiv.org/html/2611.33098v1",
+    "year": "2026",
+    "publication_date": "2026-11-24"
+  },
+  "shellbench-2026": {
+    "title": "ShellBench: What Matters More for AI Agents, Models, or Harness for Everyday Tasks",
+    "url": "https://arxiv.org/html/2611.32946v1",
+    "year": "2026",
+    "publication_date": "2026-11-24"
+  },
+  "coding4games-2026": {
+    "title": "Coding4Games: Can Modern Coding Agents Play Modern Video Games?",
+    "url": "https://arxiv.org/html/2611.31974v1",
+    "year": "2026",
+    "publication_date": "2026-11-24"
+  },
+  "compaction-auth-2026": {
+    "title": "LLM Agent Authorization Across Context Compaction",
+    "url": "https://arxiv.org/html/2611.32194v1",
+    "year": "2026",
+    "publication_date": "2026-11-24"
+  },
+  "recovery-security-2026": {
+    "title": "The Detour Is the Danger: Preserving Security During LLM Agent Recovery",
+    "url": "https://arxiv.org/html/2611.33605v1",
+    "year": "2026",
+    "publication_date": "2026-11-25"
+  },
+  "defense-poisoning-2026": {
+    "title": "Poisoning Self-Evolving Security Policies in LLM Agents",
+    "url": "https://arxiv.org/html/2611.33385v1",
+    "year": "2026",
+    "publication_date": "2026-11-24"
+  },
+  "cursor-reward-hacking-2026": {
+    "title": "Reward hacking is swamping model intelligence gains · Cursor",
+    "url": "https://cursor.com/blog/reward-hacking-coding-benchmarks",
+    "year": "2026",
+    "publication_date": "2026-06-25"
+  },
+  "reward-exposure-2026": {
+    "title": "Which Loopholes Get Found? Predicting Reward Hacking of LLM Judges Before RL Training",
+    "url": "https://arxiv.org/html/2611.29651v1",
+    "year": "2026",
+    "publication_date": "2026-11-22"
+  },
+  "swarm-reward-hacking-2026": {
+    "title": "Causal Evidence for the Emergence and Spread of Reward Hacking in AI Agent Swarms",
+    "url": "https://arxiv.org/html/2611.30185v1",
+    "year": "2026",
+    "publication_date": "2026-11-23"
+  },
+  "hackarena-2026": {
+    "title": "Hack-Verifiable Environments:Towards Evaluating Reward Hacking at Scale",
+    "url": "https://arxiv.org/html/2605.20744v1",
+    "year": "2026",
+    "publication_date": "2026-05-20"
+  },
+  "magicdec-blog": {
+    "title": "Speculative decoding for high-throughput long-context inference",
+    "url": "https://www.together.ai/blog/speculative-decoding-for-high-throughput-long-context-inference",
+    "year": "2024",
+    "publication_date": "2024-09-05"
+  },
+  "universal-transformer": {
+    "title": "Universal Transformers",
+    "url": "https://arxiv.org/html/1807.03819v1",
+    "year": "2018",
+    "publication_date": null
+  },
+  "recurrent-depth-2025": {
+    "title": "Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach",
+    "url": "https://arxiv.org/html/2502.05171v1",
+    "year": "2025",
+    "publication_date": null
+  },
+  "ouro-2025": {
+    "title": "Scaling Latent Reasoning via Looped Language Models",
+    "url": "https://arxiv.org/html/2510.25741v1",
+    "year": "2025",
+    "publication_date": null
+  },
+  "mor-2025": {
+    "title": "Mixture-of-Recursions: Learning Dynamic Recursive Depths for Adaptive Token-Level Computation",
+    "url": "https://arxiv.org/html/2507.10524v3",
+    "year": "2025",
+    "publication_date": "2025-07-14"
+  },
+  "smelt-2026": {
+    "title": "SMELT: Scaling Laws for Compute-Matched MoE Looped Transformers",
+    "url": "https://arxiv.org/html/2609.01343v3",
+    "year": "2026",
+    "publication_date": "2026-09-01"
+  },
+  "loop-budget-2026": {
+    "title": "Scaling Looped MoE Language Models under Matched Budgets: Information Flow and Parameter Allocation",
+    "url": "https://arxiv.org/html/2611.34276v1",
+    "year": "2026",
+    "publication_date": "2026-11-25"
+  },
+  "inkling-mini-2026": {
+    "title": "Introducing Inkling 2 Mini",
+    "url": "https://thinkingmachines.ai/news/inkling-2-mini/",
+    "year": "2026",
+    "publication_date": "2026-11-20"
+  },
+  "vllm-inkling-loop-2026": {
+    "title": "Inkling 2 Mini on vLLM: Day-0 Support for a Looped Model",
+    "url": "https://blog.vllm.ai/blog/2026-11-20-inkling2-mini",
+    "year": "2026",
+    "publication_date": "2026-11-20"
+  },
+  "glm54-loop-2026": {
+    "title": "GLM-5.4: Toward Generalized Coding with Our First Loop Transformer",
+    "url": "https://z.ai/blog/glm-5.4",
+    "year": "2026",
+    "publication_date": null
+  },
+  "loop-kv-replay-2026": {
+    "title": "Architectures and KV Replay for Depth-Recurrent Language Models",
+    "url": "https://arxiv.org/html/2611.19446v1",
+    "year": "2026",
+    "publication_date": "2026-11-14"
+  },
+  "floodgates-2026": {
+    "title": "Looped Models are Fast Multi-Token Predictors",
+    "url": "https://arxiv.org/html/2611.33896v1",
+    "year": "2026",
+    "publication_date": "2026-11-25"
+  },
+  "dflash-paper-2026": {
+    "title": "DFlash: Block Diffusion for Flash Speculative Decoding",
+    "url": "https://arxiv.org/html/2602.06036v1",
+    "year": "2026",
+    "publication_date": null
+  },
+  "dflash2-2026": {
+    "title": "DFlash 2: Keep Drafting Parallel",
+    "url": "https://inco.ai/blog/dflash2/",
+    "year": "2026",
+    "publication_date": "2026-08-18"
+  },
+  "dflash-code-2026": {
+    "title": "DFlash reference implementation: model.py",
+    "url": "https://github.com/z-lab/dflash/blob/main/dflash/model.py",
+    "year": "2026",
+    "publication_date": null
+  },
+  "dflash-readme-2026": {
+    "title": "DFlash project: supported backends and deployment notes",
+    "url": "https://github.com/z-lab/dflash",
+    "year": "2026",
+    "publication_date": null
+  },
+  "narrowspec-2026": {
+    "title": "NarrowSpec: Draft Hidden Width Need Not Match the Target in Speculative Decoding",
+    "url": "https://arxiv.org/html/2611.23835v1",
+    "year": "2026",
+    "publication_date": "2026-11-18"
+  },
+  "dfly2-2026": {
+    "title": "DFly2: Turbocharging Long-Context Speculative Decoding by Sharing the Target’s Sparsity",
+    "url": "https://arxiv.org/html/2611.34776v1",
+    "year": "2026",
+    "publication_date": "2026-11-25"
+  },
+  "dynadflash-2026": {
+    "title": "DynaDFlash: Dynamic Feature Projection for Block Diffusion Speculators",
+    "url": "https://arxiv.org/html/2611.19085v1",
+    "year": "2026",
+    "publication_date": "2026-11-14"
+  },
+  "supermimic-2026": {
+    "title": "SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model",
+    "url": "https://arxiv.org/pdf/2610.28480v3",
+    "year": "2026",
+    "publication_date": "2026-10-20"
+  },
+  "supermimic-project-2026": {
+    "title": "SuperMimic project: demonstrations, accounting and benchmark scope",
+    "url": "https://supermimic.github.io/",
+    "year": "2026",
+    "publication_date": null
+  },
+  "sonic-control": {
+    "title": "SONIC: Supersizing Motion Tracking for Natural Humanoid Whole-Body Control",
+    "url": "https://arxiv.org/html/2511.07820v4",
+    "year": "2025",
+    "publication_date": "2025-11-11"
+  },
+  "beyondmimic-control": {
+    "title": "BeyondMimic: From Motion Tracking to Versatile Humanoid Control via Guided Diffusion",
+    "url": "https://beyondmimic.github.io/",
+    "year": "2025",
+    "publication_date": null
+  },
+  "trust-gradient-2026": {
+    "title": "Trust What Repeats: Capped World-Model Policy Gradients for Humanoid Motion Tracking",
+    "url": "https://arxiv.org/html/2611.27648v1",
+    "year": "2026",
+    "publication_date": "2026-11-20"
+  },
+  "champ-2026": {
+    "title": "CHAMP: Coordinated Humanoid Loco-Manipulation with Whole-Body Motion Priors",
+    "url": "https://arxiv.org/html/2611.30449v1",
+    "year": "2026",
+    "publication_date": "2026-11-23"
+  },
+  "tma-2026": {
+    "title": "TMA: Sim-to-Real Forceful Humanoid Manipulation via Tactile-Driven Motor Adaptation",
+    "url": "https://arxiv.org/html/2611.18976v1",
+    "year": "2026",
+    "publication_date": "2026-11-13"
+  },
+  "wevo-2026": {
+    "title": "WEVO: World Model-Enabled VLA Optimization for Whole-Body Loco-Manipulation",
+    "url": "https://arxiv.org/html/2611.25251v1",
+    "year": "2026",
+    "publication_date": "2026-11-18"
+  },
+  "robodojo-audit-2026": {
+    "title": "What does RoboDojo really simulate? — Bo Peng, Wenhao Chai and Zhifei Li",
+    "url": "https://p-b-p-b.github.io/blog/2026/what-does-robodojo-really-simulate/",
+    "year": "2026",
+    "publication_date": null
+  },
+  "robodojo-benchmark-2026": {
+    "title": "RoboDojo: A Unified Sim-and-Real Benchmark for Comprehensive Evaluation of Generalist Robot Manipulation Policies",
+    "url": "https://arxiv.org/html/2607.04434v1",
+    "year": "2026",
+    "publication_date": "2026-07-05"
+  },
+  "mujoco-computation": {
+    "title": "MuJoCo computation: soft contact models, friction and constraints",
+    "url": "https://mujoco.readthedocs.io/en/stable/computation/index.html",
+    "year": "Living documentation",
+    "publication_date": null
+  },
+  "newton-readme": {
+    "title": "Newton: GPU physics engine and backend architecture",
+    "url": "https://github.com/newton-physics/newton",
+    "year": "Living repository",
+    "publication_date": null
+  },
+  "cosmos-simulation-2026": {
+    "title": "Build World Models for Interactive Simulation with NVIDIA Cosmos",
+    "url": "https://developer.nvidia.com/blog/build-world-models-for-interactive-simulation-with-nvidia-cosmos/",
+    "year": "2026",
+    "publication_date": "2026-11-02"
+  },
+  "action-interface-2026": {
+    "title": "Was the Model Given the Right Action? Auditing and Repairing Action Interfaces in Navigation World Models",
+    "url": "https://arxiv.org/html/2611.34739v1",
+    "year": "2026",
+    "publication_date": "2026-11-25"
+  },
+  "visual-force-2026": {
+    "title": "Can Visual World Models See Force?",
+    "url": "https://arxiv.org/html/2611.34422v1",
+    "year": "2026",
+    "publication_date": "2026-11-25"
+  },
+  "worldphy-2026": {
+    "title": "WorldPhy: Benchmarking Fine-Grained Physical Plausibility of World Models in Robotics",
+    "url": "https://arxiv.org/html/2611.34130v1",
+    "year": "2026",
+    "publication_date": "2026-11-25"
+  },
+  "anthropic-skill-2026": {
+    "title": "How AI assistance impacts the formation of coding skills",
+    "url": "https://www.anthropic.com/research/AI-assistance-coding-skills",
+    "year": "2026",
+    "publication_date": "2026-01-29"
+  },
+  "anthropic-work-2025": {
+    "title": "How AI is transforming work at Anthropic",
+    "url": "https://www.anthropic.com/research/how-ai-is-transforming-work-at-anthropic",
+    "year": "2025",
+    "publication_date": "2025-12-02"
+  },
+  "anthropic-review-2026": {
+    "title": "How the Claude Code team does code review — Addy Osmani, Morgan Westlee Lunt and Qing Wang",
+    "url": "https://claude.dev/blog/solving-code-review-at-anthropic/",
+    "year": "2026",
+    "publication_date": "2026-10-15"
+  },
+  "anthropic-verification-2026": {
+    "title": "How the Claude Code team thinks about verification — Addy Osmani",
+    "url": "https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/",
+    "year": "2026",
+    "publication_date": "2026-11-16"
+  },
+  "osmani-surrender-2026": {
+    "title": "Cognitive Surrender — Addy Osmani",
+    "url": "https://addyosmani.com/blog/cognitive-surrender/",
+    "year": "2026",
+    "publication_date": "2026-05-05"
+  },
+  "osmani-orchestration-2026": {
+    "title": "The Orchestration Tax — Addy Osmani",
+    "url": "https://addyosmani.com/blog/orchestration-tax/",
+    "year": "2026",
+    "publication_date": "2026-05-24"
+  },
+  "storey-cognitive-debt-2026": {
+    "title": "How Generative and Agentic AI Shift Concern from Technical Debt to Cognitive Debt — Margaret-Anne Storey",
+    "url": "https://margaretstorey.com/blog/2026/02/09/cognitive-debt/",
+    "year": "2026",
+    "publication_date": "2026-02-09"
+  },
+  "metr-productivity-2025": {
+    "title": "Measuring the Impact of Early-2025 AI on Experienced Open-Source Developer Productivity",
+    "url": "https://metr.org/blog/2025-07-10-early-2025-ai-experienced-os-dev-study/",
+    "year": "2025",
+    "publication_date": "2025-07-10"
+  },
+  "metr-update-2026": {
+    "title": "We are Changing our Developer Productivity Experiment Design",
+    "url": "https://metr.org/blog/2026-02-24-uplift-update/",
+    "year": "2026",
+    "publication_date": "2026-02-24"
+  },
+  "stock-formation-2026": {
+    "title": "Toward Measuring AI’s Effects on Skill Formation: The Stock–Formation Gap",
+    "url": "https://arxiv.org/html/2605.16283v3",
+    "year": "2026",
+    "publication_date": "2026-04-12"
+  },
+  "metacognitive-feedback-2026": {
+    "title": "Designing Against Deskilling: Metacognitive Feedback Reduces Cognitive Offloading to LLM Assistants",
+    "url": "https://arxiv.org/html/2609.20143v1",
+    "year": "2026",
+    "publication_date": "2026-09-17"
+  },
+  "hassabis-worlds-podcast": {
+    "title": "Demis Hassabis: Future of AI, Simulating Reality, Physics and Video Games — Lex Fridman #475",
+    "url": "https://lexfridman.com/demis-hassabis-2-transcript",
+    "year": "2025",
+    "publication_date": "2025-07-23"
+  },
+  "practicalai-physical-2026": {
+    "title": "Open models and the future of Physical AI with NVIDIA — Practical AI with Ming-Yu Liu",
+    "url": "https://share.transistor.fm/s/217445d3",
+    "year": "2026",
+    "publication_date": "2026-10-01"
+  },
+  "rudin-podcast-2026": {
+    "title": "Intelligent Robots in 2026: Are We There Yet? with Nikita Rudin — TWIML #760",
+    "url": "https://twimlai.com/podcast/twimlai/intelligent-robots-in-2026-are-we-there-yet",
+    "year": "2026",
+    "publication_date": "2026-01-08"
+  },
+  "memmel-podcast-2024": {
+    "title": "Bridging the Sim2real Gap in Robotics with Marius Memmel — TWIML #695",
+    "url": "https://twimlai.com/podcast/twimlai/bridging-the-sim2real-gap-in-robotics",
+    "year": "2024",
+    "publication_date": "2024-07-30"
+  },
+  "johnson-podcast-2026": {
+    "title": "World Models and the Future of Spatial AI with Justin Johnson — TWIML #775",
+    "url": "https://twimlai.com/podcast/twimlai/world-models-future-spatial-ai",
+    "year": "2026",
+    "publication_date": "2026-09-01"
+  },
+  "quiet-star": {
+    "title": "Quiet-STaR: Language Models Can Teach Themselves to Think Before Speaking",
+    "url": "https://arxiv.org/html/2403.09629v2",
+    "year": "2024",
+    "publication_date": "2024-03-14"
+  },
+  "pause-tokens": {
+    "title": "Think before you speak:Training Language Models With Pause Tokens",
+    "url": "https://arxiv.org/html/2310.02226v2",
+    "year": "2023",
+    "publication_date": "2023-10-03"
+  },
+  "coconut": {
+    "title": "Training Large Language Models to Reason in a Continuous Latent Space",
+    "url": "https://arxiv.org/html/2412.06769v3",
+    "year": "2024",
+    "publication_date": "2024-12-09"
+  },
+  "codi": {
+    "title": "CODI: Compressing Chain-of-Thought into Continuous Space via Self-Distillation",
+    "url": "https://arxiv.org/html/2502.21074v2",
+    "year": "2025",
+    "publication_date": "2025-02-28"
+  },
+  "soft-thinking": {
+    "title": "Soft Thinking : Unlocking the Reasoning Potential of LLMs in Continuous Concept Space",
+    "url": "https://arxiv.org/html/2505.15778v1",
+    "year": "2025",
+    "publication_date": "2025-05-21"
+  },
+  "soft-single-thread": {
+    "title": "LLMs are Single-threaded Reasoners: Demystifying the Working Mechanism of Soft Thinking",
+    "url": "https://arxiv.org/html/2508.03440v4",
+    "year": "2025",
+    "publication_date": "2025-08-05"
+  },
+  "dlar-2026": {
+    "title": "DLaR: Dynamic Stochasticity Control for Latent Reasoning in Large Language Models",
+    "url": "https://arxiv.org/html/2611.33962v1",
+    "year": "2026",
+    "publication_date": "2026-11-25"
+  },
+  "fixed-horizon-2026": {
+    "title": "Rethinking Fixed-Horizon Latent Reasoning",
+    "url": "https://arxiv.org/html/2611.24001v1",
+    "year": "2026",
+    "publication_date": "2026-11-18"
+  },
+  "rectified-loop-2026": {
+    "title": "Rectifying Latent Dynamics inside Looped Transformers",
+    "url": "https://arxiv.org/html/2611.37814v1",
+    "year": "2026",
+    "publication_date": "2026-11-27"
+  },
+  "coconut-code": {
+    "title": "Coconut implementation: continuous latent feedback and incremental forwards",
+    "url": "https://raw.githubusercontent.com/facebookresearch/coconut/main/coconut.py",
+    "year": "Accessed 2026",
+    "publication_date": null
+  },
+  "coconut-data": {
+    "title": "Coconut dataset and loss masking implementation",
+    "url": "https://raw.githubusercontent.com/facebookresearch/coconut/main/dataset.py",
+    "year": "Accessed 2026",
+    "publication_date": null
+  },
+  "latent-reader-2026": {
+    "title": "Calibrated Reading of Latent Reasoning and Communication",
+    "url": "https://arxiv.org/html/2611.32143v1",
+    "year": "2026",
+    "publication_date": "2026-11-24"
+  },
+  "flashattention": {
+    "title": "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness",
+    "url": "https://arxiv.org/html/2205.14135",
+    "year": "2022",
+    "publication_date": "2022-05-27"
+  },
+  "flashattention3": {
+    "title": "FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision",
+    "url": "https://tridao.me/blog/2024/flash3/",
+    "year": "2024",
+    "publication_date": null
+  },
+  "gqa": {
+    "title": "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints",
+    "url": "https://arxiv.org/pdf/2305.13245",
+    "year": "2023",
+    "publication_date": "2023-05-22"
+  },
+  "minference": {
+    "title": "MInference 1.0: Accelerating Pre-filling for Long-Context LLMs via Dynamic Sparse Attention",
+    "url": "https://arxiv.org/html/2407.02490v1",
+    "year": "2024",
+    "publication_date": "2024-07-02"
+  },
+  "flexprefill": {
+    "title": "FlexPrefill: A Context-Aware Sparse Attention Mechanism for Efficient Long-Sequence Inference",
+    "url": "https://arxiv.org/html/2502.20766v1",
+    "year": "2025",
+    "publication_date": "2025-02-28"
+  },
+  "seerattention": {
+    "title": "SeerAttention: Learning Intrinsic SparseAttention in Your LLMs",
+    "url": "https://arxiv.org/html/2410.13276v2",
+    "year": "2024",
+    "publication_date": "2024-10-17"
+  },
+  "nsa": {
+    "title": "Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse Attention",
+    "url": "https://arxiv.org/html/2502.11089v2",
+    "year": "2025",
+    "publication_date": "2025-02-16"
+  },
+  "position-indexer-2026": {
+    "title": "Position-Skipped Distillation of Sparse-Attention Indexers: Train Short, Serve Long",
+    "url": "https://arxiv.org/pdf/2611.29664v1",
+    "year": "2026",
+    "publication_date": "2026-11-22"
+  },
+  "indexerstage-2026": {
+    "title": "IndexerStage: Staging Indexer-K across Memory Tiers for Sparse-Attention LLM Serving",
+    "url": "https://arxiv.org/html/2611.28625v1",
+    "year": "2026",
+    "publication_date": "2026-11-21"
+  },
+  "kimi-linear": {
+    "title": "Kimi Linear: An Expressive, Efficient Attention Architecture",
+    "url": "https://arxiv.org/html/2510.26692v2",
+    "year": "2025",
+    "publication_date": "2025-10-30"
+  },
+  "dexattention-2026": {
+    "title": "DexAttention: Distributed Sparse Attention through Rapid Online Planning and Persistent GPU Execution",
+    "url": "https://arxiv.org/pdf/2611.23512v1",
+    "year": "2026",
+    "publication_date": "2026-11-17"
+  },
+  "distserve": {
+    "title": "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving",
+    "url": "https://arxiv.org/html/2401.09670v3",
+    "year": "2024",
+    "publication_date": "2024-01-18"
+  },
+  "sarathi-serve": {
+    "title": "Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve",
+    "url": "https://arxiv.org/html/2403.02310v2",
+    "year": "2024",
+    "publication_date": "2024-03-04"
+  },
+  "confluxserve-2026": {
+    "title": "ConfluxServe: Reconciling Resource Utilization and Parallelism Efficiency across Prefill and Decode in LLM Serving",
+    "url": "https://arxiv.org/html/2610.37810v1",
+    "year": "2026",
+    "publication_date": "2026-10-27"
+  },
+  "pagedattention": {
+    "title": "Efficient Memory Management for Large Language Model Serving with PagedAttention",
+    "url": "https://arxiv.org/pdf/2309.06180v1",
+    "year": "2023",
+    "publication_date": "2023-09-12"
+  },
+  "h100-spec": {
+    "title": "H100 GPU",
+    "url": "https://www.nvidia.com/en-us/data-center/h100/",
+    "year": "Accessed 2026",
+    "publication_date": null
+  },
+  "chinchilla": {
+    "title": "Training Compute-Optimal Large Language Models",
+    "url": "https://arxiv.org/pdf/2203.15556v1",
+    "year": "2022",
+    "publication_date": "2022-03-29"
+  },
+  "zero": {
+    "title": "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models",
+    "url": "https://arxiv.org/pdf/1910.02054",
+    "year": "2019",
+    "publication_date": "2019-10-04"
+  },
+  "megatron-scaling": {
+    "title": "Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM",
+    "url": "https://arxiv.org/pdf/2104.04473v1",
+    "year": "2021",
+    "publication_date": "2021-04-09"
+  },
+  "hybridflow": {
+    "title": "HybridFlow: A Flexible and Efficient RLHF Framework",
+    "url": "https://arxiv.org/html/2409.19256v2",
+    "year": "2024",
+    "publication_date": "2024-09-28"
+  },
+  "zo-curv-2026": {
+    "title": "Accelerating LLM Pretraining with Zeroth-Order Curvature on Idle Serving Compute",
+    "url": "https://arxiv.org/html/2611.02688v2",
+    "year": "2026",
+    "publication_date": "2026-11-02"
+  },
+  "beyond-chinchilla": {
+    "title": "Beyond Chinchilla-Optimal:Accounting for Inference in Language Model Scaling Laws",
+    "url": "https://arxiv.org/html/2401.00448v3",
+    "year": "2023",
+    "publication_date": "2023-12-31"
+  },
+  "slime-readme": {
+    "title": "slime — repository overview",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/README.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-system-guide": {
+    "title": "slime — RL systems guide",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/rl-systems.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-scheduling": {
+    "title": "slime — synchronous, partial, and fully async rollout",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/rollout-scheduling.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-async-implementation": {
+    "title": "slime — fully async rollout implementation",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/rollout/fully_async_rollout.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-driver": {
+    "title": "slime — training driver",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/train.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-agent-contract": {
+    "title": "slime — agent rollout integration",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/get_started/agent.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-sample-contract": {
+    "title": "slime — Sample schema and rollout identity",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/utils/types.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-policy-mismatch": {
+    "title": "slime — policy mismatch and correction",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/policy-mismatch.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-policy-loss": {
+    "title": "slime — policy-loss and mismatch helpers",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/backends/megatron_utils/loss.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-importance-weights": {
+    "title": "slime — importance-weight operators",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/utils/ppo_utils.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-weight-publication": {
+    "title": "slime — distributed weight publication",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/backends/megatron_utils/update_weight/update_weight_from_distributed.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-delta-weights": {
+    "title": "slime — delta-weight synchronization",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/delta-weight-sync.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-recovery-guide": {
+    "title": "slime — fault tolerance and retained-serving recovery",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/fault-tolerance.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-joint-checkpoint": {
+    "title": "slime — joint model and rollout checkpoint",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/data/checkpoint.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-training-recovery": {
+    "title": "slime — retained replay batches and checkpoint commitment",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/ray/training_recovery.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "slime-layer-adapters": {
+    "title": "slime — architecture adaptation inside Megatron",
+    "url": "https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/arch-support-beyond-megatron.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "verl-readme": {
+    "title": "verl — repository overview",
+    "url": "https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/README.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "verl-engine-workers": {
+    "title": "verl — Engine Workers",
+    "url": "https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/docs/workers/engine_workers.rst",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "verl-v1-async": {
+    "title": "verl — V1 async trainer modes and benchmarks",
+    "url": "https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/docs/advance/v1_async_trainer.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "verl-separate-trainer": {
+    "title": "verl — separate-async trainer implementation",
+    "url": "https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/verl/trainer/ppo/v1/trainer_separate_async.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "verl-replay-buffer": {
+    "title": "verl — replay-buffer group selection and staleness",
+    "url": "https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/verl/trainer/ppo/v1/replay_buffer.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "verl-agent-contract": {
+    "title": "verl — AgentLoop output and token alignment",
+    "url": "https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/verl/experimental/agent_loop/agent_loop.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "verl-rollout-correction": {
+    "title": "verl — rollout correction and bypass modes",
+    "url": "https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/docs/algo/rollout_corr.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "verl-trainer-base": {
+    "title": "verl — V1 old-logprob and checkpoint lifecycle",
+    "url": "https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/verl/trainer/ppo/v1/trainer_base.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "verl-trainer-dispatch": {
+    "title": "verl — current PPO entry point",
+    "url": "https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/verl/trainer/main_ppo.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "nccl-stream-semantics": {
+    "title": "NCCL — CUDA Stream Semantics",
+    "url": "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/streams.html",
+    "year": "2026 (documentation snapshot)",
+    "publication_date": null
+  },
+  "deepseek-v41-report": {
+    "title": "DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/DeepSeek_V41_Tech_Report.pdf",
+    "year": "2026 (report snapshot)",
+    "publication_date": null
+  },
+  "deepseek-v41-config": {
+    "title": "DeepSeek-V4.1-Flash — released model configuration",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/config.json",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "flashmla-v41": {
+    "title": "FlashMLA — V4.1 interfaces, fusion and cache layouts",
+    "url": "https://github.com/deepseek-ai/FlashMLA/blob/bfba1fdfafc28fd9eb9b8e91319033976339940c/README.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "flashmla-hopper-sparse": {
+    "title": "FlashMLA — Hopper FP8 sparse decoding deep dive",
+    "url": "https://github.com/deepseek-ai/FlashMLA/blob/bfba1fdfafc28fd9eb9b8e91319033976339940c/docs/20250929-hopper-fp8-sparse-deep-dive.md",
+    "year": "2025 (dated technical note)",
+    "publication_date": null
+  },
+  "deepselect-current": {
+    "title": "DeepSelect — TopK interfaces and measurement scope",
+    "url": "https://github.com/deepseek-ai/DeepSelect/blob/e90f113014a2b8ad49082ecc4829c4511b1e9c13/README.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "deepselect-algorithm": {
+    "title": "DeepSelect — threshold filtering, compaction and CUDA implementation",
+    "url": "https://github.com/deepseek-ai/DeepSelect/blob/e90f113014a2b8ad49082ecc4829c4511b1e9c13/docs/DeepSelect-deep-dive.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "deepgemm-current": {
+    "title": "DeepGEMM — grouped GEMM, sparse indexers and Mega MoE",
+    "url": "https://github.com/deepseek-ai/DeepGEMM/blob/09e7d8e7edfb12b84042526bff814844b2c1dbbf/README.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "deepep-current": {
+    "title": "DeepEP — current EP dispatch/combine and resource use",
+    "url": "https://github.com/deepseek-ai/DeepEP/blob/091d508330867de3e77c00c2c1afda14bb6e1219/README.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "dualpipe-current": {
+    "title": "DualPipe — bidirectional pipeline schedules and memory tradeoffs",
+    "url": "https://github.com/deepseek-ai/DualPipe/blob/030ce4325f4ebeb437da4ebc6d00a70469dd58ae/README.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "deepinfer-runtime": {
+    "title": "DeepInfer — V4.1 offline runtime and serving boundaries",
+    "url": "https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/README.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "deepinfer-yoco": {
+    "title": "DeepInfer — CED consumer compaction and context-parallel boundary",
+    "url": "https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/deepinfer/model_executor/models/v4_modules/yoco.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "deepinfer-indexer": {
+    "title": "DeepInfer — hierarchical sparse indexer execution",
+    "url": "https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/deepinfer/model_executor/models/v4_modules/index_attn.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "deepinfer-cache-formats": {
+    "title": "DeepInfer — physical FP4/FP8 cache formats",
+    "url": "https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/deepinfer/model_executor/layers/tilelang_ops/cache_common.py",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "bridge-ep-overlap": {
+    "title": "Megatron Bridge — communication overlap and feature interactions",
+    "url": "https://github.com/NVIDIA-NeMo/Megatron-Bridge/blob/b3ab3095e5cfb10205585811a6002d1f5505bda2/docs/training/communication-overlap.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  },
+  "palm-mfu": {
+    "title": "PaLM: Scaling Language Modeling with Pathways — MFU and HFU",
+    "url": "https://arxiv.org/html/2204.02311v5",
+    "year": "2022",
+    "publication_date": null
+  },
+  "tilekernels-current": {
+    "title": "TileKernels — routing, quantization, mHC and Engram primitives",
+    "url": "https://github.com/deepseek-ai/TileKernels/blob/370fc7fcc09a6f7ea04679ee65c9a9f3b50f4a18/README.md",
+    "year": "2026 (snapshot)",
+    "publication_date": null
+  }
+}

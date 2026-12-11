@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="signal" aria-labelledby="signal-title">
+<span class="evidence-label">Analytic model</span>
+<h3 id="signal-title">How many groups carry a reward contrast?</h3>
+<p class="experiment-intro">Assume independent trajectories for the same problem and a binary reward. If every answer succeeds or every answer fails, centered advantages are zero. Move the sliders to explore mixed groups.</p>
+<div class="experiment-controls"><label><span>Success probability p <output data-value="p">20%</output></span><input aria-label="Trajectory success probability" name="p" type="range" min="0" max="100" value="20" step="1"></label><label><span>Samples per problem G <output data-value="g">8</output></span><input aria-label="Samples per problem" name="g" type="range" min="2" max="16" value="8" step="1"></label></div>
+<div class="signal-grid" aria-hidden="true"></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="mixed">83.2%</strong><span>Groups with different rewards</span></div><div><strong data-result="dead">16.8%</strong><span>Groups without a reward contrast</span></div><div><strong data-result="per100">10.4</strong><span>Mixed groups per 100 trajectories</span></div></div>
+<p class="experiment-footnote">P(mixed) = 1 − pᴳ − (1 − p)ᴳ. The tiles are a deterministic illustration, not experimental data. Mixed-group count is not information content. Correlated samples, continuous rewards, and varying task costs limit this diagnostic model.</p>
+</section>

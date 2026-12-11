@@ -1,0 +1,8 @@
+<section class="experiment" data-demo="fusion" aria-labelledby="fusion-title">
+<span class="evidence-label">设计空间</span>
+<h3 id="fusion-title">「统一」究竟发生在哪一层？</h3>
+<p class="experiment-intro">切换三种设计，看哪些部分共享。它们都是概念示意，不对应某家未公开的内部实现。</p>
+<div class="fusion-tabs" role="tablist" aria-label="多模态架构示意"><button role="tab" id="fusion-tab-adapter" aria-controls="fusion-panel" aria-selected="true" data-mode="adapter" type="button">表示接入</button><button role="tab" id="fusion-tab-tokens" aria-controls="fusion-panel" aria-selected="false" tabindex="-1" data-mode="tokens" type="button">离散 token 统一</button><button role="tab" id="fusion-tab-objectives" aria-controls="fusion-panel" aria-selected="false" tabindex="-1" data-mode="objectives" type="button">共享骨干，保留目标</button></div>
+<div id="fusion-panel" role="tabpanel" tabindex="0" aria-labelledby="fusion-tab-adapter"><div class="fusion-path" aria-hidden="true"><span data-part="input">图像编码器</span><b>→</b><span data-part="core">投影 + 语言模型</span><b>→</b><span data-part="output">文本</span></div><p class="fusion-detail" data-result="detail">视觉表示进入语言模型后参与推理。是否原生联合训练，需要查看训练阶段；有编码器并不意味着没有端到端训练。仅有图像输入，也不能推出模型能够生成图像。</p></div>
+<p class="experiment-footnote">Chameleon 展示离散 token 的早期融合；Transfusion 展示共享骨干下的语言建模与扩散目标；Janus-Pro 展示理解与生成可保留不同视觉编码路径。不存在仅凭一张框图就能确定的全局最优设计。</p>
+</section>

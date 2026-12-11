@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Long Context and Agent Memory · Shalfun</title><meta name="description" content="Long context holds more information; agent memory also needs to handle corrections, expiry, and deletion. KV costs, memory layers, and evaluation methods explain the differences."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/context-and-memory.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/context-and-memory.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/context-and-memory.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/context-and-memory.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="Long Context and Agent Memory"><meta property="og:description" content="Long context holds more information; agent memory also needs to handle corrections, expiry, and deletion. KV costs, memory layers, and evaluation methods explain the differences."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/context-and-memory.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/context-and-memory.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Long Context and Agent Memory", "description": "Long context holds more information; agent memory also needs to handle corrections, expiry, and deletion. KV costs, memory layers, and evaluation methods explain the differences.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/context-and-memory.html", "image": "https://shalfun.github.io/blog/assets/covers/context-and-memory.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="context-and-memory.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="context-and-memory.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>Long Context and Agent Memory</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Letta’s agent memory analysis">Topic date <time class="article-date" datetime="2026-04-03">2026.04.03</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#three-capabilities">Capacity, retrieval, and use</a></li>
+<li><a href="#attention-evolution">The cost of KV storage and history access</a></li>
+<li><a href="#memory-policy">Memory layers and update rules</a></li>
+<li><a href="#versioned-state">Remembering a correction</a></li>
+<li><a href="#decision-preserving-compression">Keep constraints and update relations in the summary</a></li>
+<li><a href="#frontier-memory">Persistent agents make memory observable</a></li>
+<li><a href="#offline-memory">Memory moves compute across time</a></li>
+<li><a href="#memory-deletion">Deleting memory from summaries, indexes, and caches</a></li>
+<li><a href="#memory-evaluation">Counterfactual tests for useful memory</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#three-capabilities">Capacity, retrieval, and use</a></li>
+<li><a href="#attention-evolution">The cost of KV storage and history access</a></li>
+<li><a href="#memory-policy">Memory layers and update rules</a></li>
+<li><a href="#versioned-state">Remembering a correction</a></li>
+<li><a href="#decision-preserving-compression">Keep constraints and update relations in the summary</a></li>
+<li><a href="#frontier-memory">Persistent agents make memory observable</a></li>
+<li><a href="#offline-memory">Memory moves compute across time</a></li>
+<li><a href="#memory-deletion">Deleting memory from summaries, indexes, and caches</a></li>
+<li><a href="#memory-evaluation">Counterfactual tests for useful memory</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/context-and-memory.svg" alt="A long context window feeds current working state and external memory with source, version, and retrieval information." width="800" height="420"></figure>
+<p>At 09:00, a user sets a project budget to 100,000. At 10:30, they explicitly replace it with 60,000. At 11:00, a tool returns a quote for 80,000. The user asks whether the proposal is within budget.</p>
+<p>Even with all three numbers in context, the model needs to identify <strong>the current budget</strong>. The limit changed from 100,000 to 60,000. A quote for 80,000 does not change that limit. Memory needs to retain the update relation.</p>
+<h2 id="three-capabilities">Capacity, retrieval, and use</h2>
+<p>Long-context evaluation usually needs to separate three capabilities:</p>
+<ol>
+<li><strong>Capacity:</strong> the implementation accepts a sequence of that length.</li>
+<li><strong>Retrieval:</strong> the model can locate a relevant item inside it.</li>
+<li><strong>Use:</strong> the model can combine the relevant evidence, resolve its status, and make the correct decision.</li>
+</ol>
+<p>Lost in the Middle demonstrates position-sensitive use of evidence in the models studied. RULER broadens evaluation beyond a single needle through multiple retrieval targets, tracing, and aggregation. These works do not establish the same failure curve for every current model; they establish why nominal length and effective use must be evaluated separately. <sup class="citation" id="cite-lost-middle-1"><a href="#ref-lost-middle" aria-label="Reference 1: Lost in the Middle: How Language Models Use Long Contexts">[1]</a></sup> <sup class="citation" id="cite-ruler-1"><a href="#ref-ruler" aria-label="Reference 2: RULER: What’s the Real Context Size of Your Long-Context Language Models?">[2]</a></sup></p>
+<p>The budget example already asks more than a single-fact retrieval test. Adding four more relevant facts and a second correction makes the gap wider. Varying these operations tests state use; adding context padding tests capacity. The two measurements address different properties.</p>
+<h2 id="attention-evolution">The cost of KV storage and history access</h2>
+<p>For a conventional KV cache, an approximate storage cost is:</p>
+<div class="math-block">M_{\mathrm{KV}}\approx 2LBSH_{\mathrm{KV}}d_hb.</div>
+
+<p><code>L</code> is the number of layers, <code>B</code> batch size, <code>S</code> cached sequence length, <code>Hkv</code> KV-head count, <code>dh</code> head dimension, and <code>b</code> bytes per element. The factor 2 represents keys and values. This estimate omits metadata, allocator overhead, and temporary buffers; compressed or hybrid architectures require a different calculation.</p>
+<p>For 32 layers, one sequence, 128,000 tokens, 8 KV heads, head dimension 128, and two-byte elements, the cache is about <strong>16.8 GB in decimal units</strong>. That is for the cache alone. Multiple concurrent long requests multiply the cost even before considering model weights.</p>
+<p>This pressure explains several architectural directions. They solve related but different problems:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Direction</th>
+<th>Mechanism</th>
+<th>Resource reduced</th>
+<th>Information tradeoff to inspect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>KV-head sharing / latent KV</td>
+<td>Share heads or store a compressed latent</td>
+<td>Cache per token</td>
+<td>How much head-specific information can be reconstructed</td>
+</tr>
+<tr>
+<td>Local + global attention</td>
+<td>Keep local access and periodic global access</td>
+<td>Some attention work or stored history</td>
+<td>Which long-range dependencies reach a global layer</td>
+</tr>
+<tr>
+<td>Recurrent / linear attention</td>
+<td>Maintain a bounded state rather than every KV pair</td>
+<td>Sequence-dependent state</td>
+<td>What the fixed-size state loses or overwrites</td>
+</tr>
+<tr>
+<td>Sparse selection</td>
+<td>Score or select a subset of past tokens or blocks</td>
+<td>Expensive attention over all history</td>
+<td>Whether the selector misses the decisive evidence</td>
+</tr>
+<tr>
+<td>Hierarchical compression</td>
+<td>Compress distant history more heavily</td>
+<td>Cache and long-range attention cost</td>
+<td>Whether fine-grained details survive compression</td>
+</tr>
+</tbody>
+</table></div>
+<p>DeepSeek-V2’s MLA directly addresses KV storage; DeepSeek-V3 combines that lineage with MoE, routing changes, and MTP. MoE changes per-token parameter activation, while MLA changes attention state—one does not substitute for the other. DeepSeek-V3.2 adds sparse attention, and GLM-5 also adopts DSA. <sup class="citation" id="cite-deepseek-v2-1"><a href="#ref-deepseek-v2" aria-label="Reference 3: DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model">[3]</a></sup> <sup class="citation" id="cite-deepseek-v3-1"><a href="#ref-deepseek-v3" aria-label="Reference 4: DeepSeek-V3 Technical Report">[4]</a></sup> <sup class="citation" id="cite-deepseek32-1"><a href="#ref-deepseek32" aria-label="Reference 5: DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models">[5]</a></sup> <sup class="citation" id="cite-glm5-1"><a href="#ref-glm5" aria-label="Reference 6: GLM-5: from Vibe Coding to Agentic Engineering">[6]</a></sup></p>
+<p>DeepSeek-V4 describes compressed sparse attention and more heavily compressed attention, with local access retaining finer details. MiniMax-01 and M1 combine efficient recurrent-style attention with full-attention components; MiniMax Sparse Attention emphasizes blockwise selection and kernel co-design. Kimi K3 uses repeating groups of three KDA layers and one gated MLA layer, plus a final global layer. These designs reduce state storage while retaining different levels of access to history. <sup class="citation" id="cite-deepseek-v4-1"><a href="#ref-deepseek-v4" aria-label="Reference 7: DeepSeek-V4 Technical Report">[7]</a></sup> <sup class="citation" id="cite-minimax01-1"><a href="#ref-minimax01" aria-label="Reference 8: MiniMax-01: Scaling Foundation Models with Lightning Attention">[8]</a></sup> <sup class="citation" id="cite-minimax-m1-1"><a href="#ref-minimax-m1" aria-label="Reference 9: MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention">[9]</a></sup> <sup class="citation" id="cite-minimax-sparse-1"><a href="#ref-minimax-sparse" aria-label="Reference 10: MiniMax Sparse Attention">[10]</a></sup> <sup class="citation" id="cite-kimi3-1"><a href="#ref-kimi3" aria-label="Reference 11: Kimi K3 Technical Report">[11]</a></sup></p>
+<p>ERNIE 5.5 Flash Base combines multiple efficiency mechanisms, including hybrid attention and VHA. VHA’s linear mixing explores head diversity without simply increasing stored heads. OpenAI’s gpt-oss card discloses alternating attention patterns, but those details should not be projected onto proprietary GPT models. <sup class="citation" id="cite-ernie55-1"><a href="#ref-ernie55" aria-label="Reference 12: ERNIE 5.5 Flash Base">[12]</a></sup> <sup class="citation" id="cite-ernie-vha-1"><a href="#ref-ernie-vha" aria-label="Reference 13: Virtual Head Attention">[13]</a></sup> <sup class="citation" id="cite-gpt-oss-1"><a href="#ref-gpt-oss" aria-label="Reference 14: gpt-oss-120b &amp; gpt-oss-20b Model Card">[14]</a></sup></p>
+<p>Each state representation also defines an access policy. Compression changes what survives; recurrence changes what can be overwritten; sparse selection changes what gets read. Loss of task-relevant distinctions needs to be measured at each stage, because a downstream reasoner may have no way to reconstruct it.</p>
+<h2 id="memory-policy">Memory layers and update rules</h2>
+<p>A practical agent often needs several memory layers:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Useful contents</th>
+<th>Typical lifetime</th>
+<th>Main failure</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Current context</td>
+<td>Immediate evidence and active reasoning</td>
+<td>A request or working session</td>
+<td>Attention dilution, stale instructions</td>
+</tr>
+<tr>
+<td>Working state</td>
+<td>Goals, constraints, unresolved issues, artifact status</td>
+<td>A task</td>
+<td>A summary drops a binding condition</td>
+</tr>
+<tr>
+<td>External records</td>
+<td>Versioned facts, documents, past events</td>
+<td>Across sessions</td>
+<td>Bad retrieval, stale writes, wrong permissions</td>
+</tr>
+<tr>
+<td>Learned parameters or neural memory</td>
+<td>Generalized behavior or compressed experience</td>
+<td>Model-dependent</td>
+<td>Hard-to-audit updates and interference</td>
+</tr>
+</tbody>
+</table></div>
+<p>MemGPT makes movement between memory tiers part of the agent’s control problem. Anthropic’s context-engineering discussion includes compaction, structured notes, and sub-agent patterns. Titans studies a different mechanism: updating a neural-memory module at test time. Saving a summary for retrieval, updating a recurrent hidden state, and updating memory parameters are not the same operation. <sup class="citation" id="cite-memgpt-1"><a href="#ref-memgpt" aria-label="Reference 15: MemGPT: Towards LLMs as Operating Systems">[15]</a></sup> <sup class="citation" id="cite-anthropic-context-1"><a href="#ref-anthropic-context" aria-label="Reference 16: Effective context engineering for AI agents">[16]</a></sup> <sup class="citation" id="cite-titans-1"><a href="#ref-titans" aria-label="Reference 17: Titans: Learning to Memorize at Test Time">[17]</a></sup></p>
+<p>Retrieval-augmented generation can bring an old document back into context, but retrieval alone does not determine whether it remains authoritative. A policy still needs to decide what to write, how to merge changes, when to retrieve, and what to remove.</p>
+<h2 id="versioned-state">Remembering a correction</h2>
+<p>Return to the budget example. Compare three simple storage policies:</p>
+<section class="experiment memory-demo" data-demo="memory" aria-labelledby="memory-title">
+<span class="evidence-label">Traceable state</span>
+<h3 id="memory-title">Remember the fact—or remember its correction?</h3>
+<p class="experiment-intro">A small budget change exposes a large memory problem. Choose a storage policy to see which fact governs the final decision.</p>
+<div class="fusion-tabs" role="group" aria-label="Memory strategies"><button type="button" aria-pressed="true" data-mode="first">First summary</button><button type="button" aria-pressed="false" data-mode="latest">Recent messages</button><button type="button" aria-pressed="false" data-mode="versioned">Versioned evidence</button></div>
+<ol class="memory-facts"><li>09:00 · User confirms: project A has a budget limit of <strong>100,000</strong>.</li><li class="fact-correction">10:30 · User corrects: project A has a budget of <strong>60,000</strong>, replacing the earlier amount.</li><li>11:00 · Tool reports: proposal B costs <strong>80,000</strong>.</li><li>11:10 · User asks: does proposal B exceed the confirmed budget?</li></ol>
+<div class="memory-output bad" role="status" aria-live="polite"><strong data-result="answer">Incorrect: within budget.</strong><p data-result="reason">The first summary kept 100,000 and lost the correction. The information was stored, but the state is stale.</p></div>
+<p class="experiment-footnote">A deterministic rule-based illustration; no model is called. Versioned memory can still be written incorrectly. Real systems need source validation, conflict handling, expiry, deletion, and access control. An explicit correction is treated as an update here, not every new message as truth.</p>
+</section>
+
+<p>The first-summary policy retains a real fact that is no longer valid. The recent-window policy retains the quote and question but loses the budget. A versioned record can preserve the correction and its relation to the old value.</p>
+<p>A minimal fact record might look like this:</p>
+<pre><code class="language-json">{
+  &quot;entity&quot;: &quot;project:A&quot;,
+  &quot;field&quot;: &quot;budget_limit&quot;,
+  &quot;value&quot;: 60000,
+  &quot;source&quot;: &quot;user-message:10:30&quot;,
+  &quot;valid_from&quot;: &quot;10:30&quot;,
+  &quot;supersedes&quot;: &quot;user-message:09:00&quot;,
+  &quot;status&quot;: &quot;confirmed&quot;
+}
+</code></pre>
+<p>This small schema separates the value from the event that made it valid. A real implementation would also need dated timestamps, time zones, currency, access control, and deletion semantics. Those fields and semantics depend on the application; this record is only a minimal example.</p>
+<p>“Latest wins” is insufficient. A retrieved document dated later than a user instruction might discuss another project. A quoted passage may describe a hypothetical limit. A tool output may be incomplete or untrusted. An explicit correction from an appropriate source can supersede a fact; arbitrary recency should not.</p>
+<p>This puts a lot of responsibility on the writer. Merge two projects by mistake, and a perfectly good retriever will faithfully bring back the wrong state. Attaching the original source to consequential updates makes an incorrect merge traceable and reversible.</p>
+<h2 id="decision-preserving-compression">Keep constraints and update relations in the summary</h2>
+<p>A readable summary can still omit a constraint that determines the answer. Task summaries need to retain information that affects subsequent actions.</p>
+<p>In the budget case, retaining 100,000 and 60,000 without the correction relation is insufficient. For a coding task, “tests run” is less useful than which commit they tested, which tests failed, and whether the artifact changed afterward. For a research task, a conclusion without its date and scope can become misleading when new evidence arrives.</p>
+<p>A conceptual objective for a compressed state <code>M(H)</code> is to reduce downstream decision loss relative to the full history <code>H</code>:</p>
+<div class="math-block">\mathbb E_{q\sim\mathcal Q}
+\left[\ell\bigl(a(M(H),q),a^*(H,q)\bigr)\right].</div>
+
+<p>Here <code>Q</code> is the distribution of future questions and <code>a*</code> the appropriate action given the full evidence. This is an explanatory formulation, not a benchmark result. The difficulty is that future questions are partly unknown. No finite summary can preserve every possible detail.</p>
+<p>One implementation is a compact working state backed by recoverable evidence. It can be optimized for likely next decisions without pretending to anticipate every future question. When the state cannot justify an answer, the system needs a path back to the original material.</p>
+<h2 id="frontier-memory">Persistent agents make memory observable</h2>
+<p>Gemini 1.5’s report demonstrates a major expansion in the amount of multimodal context that can be supplied. This gives the model access to more evidence; it does not, by itself, define a cross-session write, revision, or deletion policy. <sup class="citation" id="cite-gemini15-1"><a href="#ref-gemini15" aria-label="Reference 18: Gemini 1.5: Unlocking multimodal understanding across millions of tokens of context">[18]</a></sup></p>
+<p>Meta’s Muse Wonder announcement explicitly describes Active Memory across conversations and Active Focus on ongoing goals. That is relevant evidence about the product contract. It does not disclose whether storage uses retrieved text, summaries, learned state, or a combination. Muse Spark Open’s million-token context specification is a different kind of claim. <sup class="citation" id="cite-muse-wonder-1"><a href="#ref-muse-wonder" aria-label="Reference 19: Introducing Muse Wonder and Muse Wonder Full: Frontier Models for Agents">[19]</a></sup> <sup class="citation" id="cite-muse-open-1"><a href="#ref-muse-open" aria-label="Reference 20: Muse Spark Open — Meta OSS Cookbook">[20]</a></sup></p>
+<p>The distinction matters for how systems are evaluated. A product promising to remember a preference should be tested for whether a correction takes effect, whether a deleted preference returns through a derived summary, and whether one project’s information leaks into another. These are state-management tests, not merely larger needle-in-a-haystack tasks.</p>
+<p>Summaries also become stale. If a tool changes a file after a summary was written, the next action needs to check the file version before relying on the recorded test results.</p>
+<h2 id="offline-memory">Memory moves compute across time</h2>
+<p>Memory preparation can also be treated as <strong>test-time compute paid before the test</strong>. Organizing yesterday’s evidence may save tomorrow’s search or prevent a repeated mistake. But the saving has to happen often enough to repay the organization cost.</p>
+<p>Anthropic's November 2026 memory report separates in-session notes from offline organization, which it calls dreaming. It describes checking a mistaken game note against the original transcript and building wikis over larger document collections. Its comparisons also show a useful negative result: a wiki did not clearly help when a task's evidence could be found in one document, and one wiki became larger than its source documents. More memory processing did not automatically produce a better abstraction. <sup class="citation" id="cite-anthropic-memory-2026-1"><a href="#ref-anthropic-memory-2026" aria-label="Reference 21: The components of agent memory \ Anthropic">[21]</a></sup></p>
+<p>Let <code>Cbuild</code> be the cost of building a memory representation and <code>ΔCquery</code> the saving on each future query, in the same units. Ignoring maintenance and accuracy changes, the investment breaks even when:</p>
+<div class="math-block">Q\,\Delta C_{\mathrm{query}}&gt;C_{\mathrm{build}}.</div>
+
+<p>If organization costs 20 compute units and saves 0.5 per query, more than 40 comparable queries are needed. A frequently reused project can justify that cost. A one-off task may not. Real accounting must add refresh, deletion, storage and the cost of wrong decisions. A cached misunderstanding can be cheap to retrieve and very expensive to use.</p>
+<p>Choosing what to keep requires estimating what later tasks will use. Letta's public essay argues that context assembly, compaction and state ownership belong to the harness; retrieval alone cannot control all of them. This describes an architectural responsibility; it does not establish the superiority of a particular product. A perfectly competent search component can still sit inside a memory system that loads stale instructions at the wrong priority. <sup class="citation" id="cite-letta-memory-2026-1"><a href="#ref-letta-memory-2026" aria-label="Reference 22: Why Memory Isn&#x27;t a Plugin">[22]</a></sup></p>
+<p>This also limits “just remember failures.” A successful trajectory can teach an invariant worth preserving; a failed one can contain a false diagnosis. The memory report's interventions found that forcing a failures-only rule could reduce the gains of stronger models. The right object to preserve is supported knowledge useful for future decisions, with enough provenance to revise it. <sup class="citation" id="cite-anthropic-memory-2026-2"><a href="#ref-anthropic-memory-2026" aria-label="Reference 21: The components of agent memory \ Anthropic">[21]</a></sup></p>
+<h2 id="memory-deletion">Deleting memory from summaries, indexes, and caches</h2>
+<p>Suppose a preference appears in a raw conversation, a summary, a vector index and a preloaded profile. Deleting the profile entry while leaving the summary eligible for retrieval can make the preference reappear at the next consolidation. No component has to be malicious; a locally sensible write rule is enough.</p>
+<p>The November <em>ForgetMeNot</em> preprint audits memory behavior using synthetic personas and distinguishes visible notes, observed recall and deletion behavior. Its evidence is behavioral and configuration-specific, rather than direct inspection of proprietary storage. That is exactly why a memory evaluation should specify what the interface claims to delete and which paths can still supply the information. <sup class="citation" id="cite-forgetmenot-2026-1"><a href="#ref-forgetmenot-2026" aria-label="Reference 23: ForgetMeNot: Auditing Memory Driven Privacy Risks in Commercial AI Agents">[23]</a></sup></p>
+<p>Deletion and supersession events need to reach every process that can write memory back. Evidence retained for an authorized audit may have a different status from information allowed to influence future answers. The product contract determines whether the raw records must also disappear; the implementation then has to carry that decision through every derived view.</p>
+<p>The benefit of invalidation and provenance can be tested against a baseline that simply retrieves more text. Keep the corpus fixed, introduce corrections and deletion requests, and test later decisions at the same retrieval budget. If a large unversioned context handles those changes just as well, the extra state machinery may not be worth maintaining.</p>
+<h2 id="memory-evaluation">Counterfactual tests for useful memory</h2>
+<p>A minimal counterfactual test changes only the correction: 60,000 becomes 90,000. The decision about the 80,000 quote should flip. Wording, history length, and distractors stay comparable. A system that keeps its answer may be relying on stale state or failing to use the new evidence in its decision.</p>
+<p>Use several intervention families:</p>
+<ul>
+<li><strong>Position:</strong> move the evidence without changing its content.</li>
+<li><strong>Revision:</strong> add a valid correction and preserve the old record.</li>
+<li><strong>Entity separation:</strong> interleave two similar projects with different constraints.</li>
+<li><strong>Temporal validity:</strong> distinguish “used to be,” “is now,” and “will become.”</li>
+<li><strong>Deletion:</strong> remove a fact and check indexes, summaries, and caches for reappearance.</li>
+<li><strong>Authority:</strong> introduce a contradictory quote or tool result that should not override a confirmed instruction.</li>
+</ul>
+<p>Measure extraction precision, retrieval recall, state-update correctness, and final decision accuracy separately. Add latency and storage cost. A single end-to-end score is useful for acceptance, but the intermediate measures identify which component needs repair.</p>
+<p>For long-context architectures, run these tasks at increasing length and at fixed latency or cost where possible. A model may accept more tokens while becoming too expensive to use interactively. An efficient sparse or recurrent design may succeed on many tasks yet miss exactly the detail a particular application needs.</p>
+<p>In the original example, the quote must be rejected because the valid limit is 60,000. After an authorized change to 90,000, it should be accepted. This test measures whether the memory system applies updates to later decisions, rather than only retrieving the numbers.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-lost-middle"><a class="ref-title" href="https://arxiv.org/html/2307.03172v3">Lost in the Middle: How Language Models Use Long Contexts</a> · 2023 <a class="ref-back" href="#cite-lost-middle-1" aria-label="Back to citation 1.1">↩</a></li><li id="ref-ruler"><a class="ref-title" href="https://arxiv.org/html/2404.06654v3">RULER: What’s the Real Context Size of Your Long-Context Language Models?</a> · 2024 <a class="ref-back" href="#cite-ruler-1" aria-label="Back to citation 2.1">↩</a></li><li id="ref-deepseek-v2"><a class="ref-title" href="https://arxiv.org/html/2405.04434v5">DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model</a> · 2024 <a class="ref-back" href="#cite-deepseek-v2-1" aria-label="Back to citation 3.1">↩</a></li><li id="ref-deepseek-v3"><a class="ref-title" href="https://arxiv.org/html/2412.19437v2">DeepSeek-V3 Technical Report</a> · 2024 <a class="ref-back" href="#cite-deepseek-v3-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-deepseek32"><a class="ref-title" href="https://arxiv.org/html/2512.02556v1">DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models</a> · 2025 <a class="ref-back" href="#cite-deepseek32-1" aria-label="Back to citation 5.1">↩</a></li><li id="ref-glm5"><a class="ref-title" href="https://arxiv.org/html/2602.15763v1">GLM-5: from Vibe Coding to Agentic Engineering</a> · 2026 <a class="ref-back" href="#cite-glm5-1" aria-label="Back to citation 6.1">↩</a></li><li id="ref-deepseek-v4"><a class="ref-title" href="https://arxiv.org/html/2606.19348v1">DeepSeek-V4 Technical Report</a> · 2026 <a class="ref-back" href="#cite-deepseek-v4-1" aria-label="Back to citation 7.1">↩</a></li><li id="ref-minimax01"><a class="ref-title" href="https://arxiv.org/pdf/2501.08313">MiniMax-01: Scaling Foundation Models with Lightning Attention</a> · 2025 <a class="ref-back" href="#cite-minimax01-1" aria-label="Back to citation 8.1">↩</a></li><li id="ref-minimax-m1"><a class="ref-title" href="https://arxiv.org/html/2506.13585v1">MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention</a> · 2025 <a class="ref-back" href="#cite-minimax-m1-1" aria-label="Back to citation 9.1">↩</a></li><li id="ref-minimax-sparse"><a class="ref-title" href="https://arxiv.org/html/2606.13392v1">MiniMax Sparse Attention</a> · 2026 <a class="ref-back" href="#cite-minimax-sparse-1" aria-label="Back to citation 10.1">↩</a></li><li id="ref-kimi3"><a class="ref-title" href="https://arxiv.org/html/2607.24653v1">Kimi K3 Technical Report</a> · 2026 <a class="ref-back" href="#cite-kimi3-1" aria-label="Back to citation 11.1">↩</a></li><li id="ref-ernie55"><a class="ref-title" href="https://ernie.baidu.com/release/ernie-5-5-flash-base/">ERNIE 5.5 Flash Base</a> · 2026 <a class="ref-back" href="#cite-ernie55-1" aria-label="Back to citation 12.1">↩</a></li><li id="ref-ernie-vha"><a class="ref-title" href="https://arxiv.org/html/2610.17959v1">Virtual Head Attention</a> · 2026 <a class="ref-back" href="#cite-ernie-vha-1" aria-label="Back to citation 13.1">↩</a></li><li id="ref-gpt-oss"><a class="ref-title" href="https://arxiv.org/html/2508.10925v1">gpt-oss-120b &amp; gpt-oss-20b Model Card</a> · 2025 <a class="ref-back" href="#cite-gpt-oss-1" aria-label="Back to citation 14.1">↩</a></li><li id="ref-memgpt"><a class="ref-title" href="https://arxiv.org/html/2310.08560v2">MemGPT: Towards LLMs as Operating Systems</a> · 2023 <a class="ref-back" href="#cite-memgpt-1" aria-label="Back to citation 15.1">↩</a></li><li id="ref-anthropic-context"><a class="ref-title" href="https://www.anthropic.com/research/effective-context-engineering-for-ai-agents">Effective context engineering for AI agents</a> · 2025 <a class="ref-back" href="#cite-anthropic-context-1" aria-label="Back to citation 16.1">↩</a></li><li id="ref-titans"><a class="ref-title" href="https://arxiv.org/html/2501.00663v1">Titans: Learning to Memorize at Test Time</a> · 2025 <a class="ref-back" href="#cite-titans-1" aria-label="Back to citation 17.1">↩</a></li><li id="ref-gemini15"><a class="ref-title" href="https://arxiv.org/html/2403.05530v5">Gemini 1.5: Unlocking multimodal understanding across millions of tokens of context</a> · 2024 <a class="ref-back" href="#cite-gemini15-1" aria-label="Back to citation 18.1">↩</a></li><li id="ref-muse-wonder"><a class="ref-title" href="https://about.fb.com/news/2026/10/introducing-muse-wonder-models/">Introducing Muse Wonder and Muse Wonder Full: Frontier Models for Agents</a> · 2026 <a class="ref-back" href="#cite-muse-wonder-1" aria-label="Back to citation 19.1">↩</a></li><li id="ref-muse-open"><a class="ref-title" href="https://github.com/meta-models/meta-oss-cookbook/tree/main/muse-spark">Muse Spark Open — Meta OSS Cookbook</a> · 2026 <a class="ref-back" href="#cite-muse-open-1" aria-label="Back to citation 20.1">↩</a></li><li id="ref-anthropic-memory-2026"><a class="ref-title" href="https://www.anthropic.com/research/components-of-agent-memory">The components of agent memory \ Anthropic</a> · 2026 <a class="ref-back" href="#cite-anthropic-memory-2026-1" aria-label="Back to citation 21.1">↩1</a> <a class="ref-back" href="#cite-anthropic-memory-2026-2" aria-label="Back to citation 21.2">↩2</a></li><li id="ref-letta-memory-2026"><a class="ref-title" href="https://www.letta.com/blog/why-memory-isnt-a-plugin/">Why Memory Isn&#x27;t a Plugin</a> · 2026 <a class="ref-back" href="#cite-letta-memory-2026-1" aria-label="Back to citation 22.1">↩</a></li><li id="ref-forgetmenot-2026"><a class="ref-title" href="https://arxiv.org/html/2611.29804v1">ForgetMeNot: Auditing Memory Driven Privacy Risks in Commercial AI Agents</a> · 2026 <a class="ref-back" href="#cite-forgetmenot-2026-1" aria-label="Back to citation 23.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="native-multimodal.html"><small>Previous post</small>Native Multimodality: Representations, Objectives, and Routing</a><a href="model-architecture.html"><small>Next post</small>LLM Architectures: MoE, Attention, and Persistent State</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大模型架构：MoE、注意力与持久状态 · Shalfun</title><meta name="description" content="MoE、MLA、循环深度和混合注意力，把成本分摊到权重、计算、KV cache 和通信。只看参数量，很容易漏掉这些取舍。"><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/model-architecture.zh.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/model-architecture.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/model-architecture.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/model-architecture.html"><meta property="og:locale" content="zh_CN"><meta property="og:title" content="大模型架构：MoE、注意力与持久状态"><meta property="og:description" content="MoE、MLA、循环深度和混合注意力，把成本分摊到权重、计算、KV cache 和通信。只看参数量，很容易漏掉这些取舍。"><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/model-architecture.zh.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/model-architecture.zh.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.zh.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "大模型架构：MoE、注意力与持久状态", "description": "MoE、MLA、循环深度和混合注意力，把成本分摊到权重、计算、KV cache 和通信。只看参数量，很容易漏掉这些取舍。", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "zh-CN", "mainEntityOfPage": "https://shalfun.github.io/blog/model-architecture.zh.html", "image": "https://shalfun.github.io/blog/assets/covers/model-architecture.zh.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">跳到正文</a>
+<nav class="navbar" aria-label="主导航"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog-zh" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog-zh">← Blog</a><nav class="language-switch" aria-label="阅读语言"><a href="model-architecture.html" lang="en" hreflang="en">EN</a><a href="model-architecture.zh.html" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a></nav></div>
+<header class="article-header"><h1>大模型架构：MoE、注意力与持久状态</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="KV Sharing、mHC 与压缩注意力架构综述">主题日期 <time class="article-date" datetime="2026-05-16">2026.05.16</time></span><span class="article-updated">更新 <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="目录"><p>目录</p><div class="toc">
+<ul>
+<li><a href="#four-accounts">权重、计算、KV cache 和通信</a></li>
+<li><a href="#moe">MoE 的计算与通信瓶颈</a></li>
+<li><a href="#attention">高效注意力省了什么，又可能丢掉什么</a></li>
+<li><a href="#families">九个模型家族的公开架构信息</a></li>
+<li><a href="#co-design">训练设计对推理的影响</a></li>
+<li><a href="#prediction">在什么配置下比较架构</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">回到顶部 ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>目录</summary><div class="toc">
+<ul>
+<li><a href="#four-accounts">权重、计算、KV cache 和通信</a></li>
+<li><a href="#moe">MoE 的计算与通信瓶颈</a></li>
+<li><a href="#attention">高效注意力省了什么，又可能丢掉什么</a></li>
+<li><a href="#families">九个模型家族的公开架构信息</a></li>
+<li><a href="#co-design">训练设计对推理的影响</a></li>
+<li><a href="#prediction">在什么配置下比较架构</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/model-architecture.zh.svg" alt="模型的四类资源开销：权重、计算、历史状态和通信。" width="800" height="420"></figure>
+<p>比较稠密、MoE 和混合架构，需要分别计算常驻权重、激活计算、KV 状态和通信。各项成本的占比取决于上下文长度、batch 和硬件拓扑。</p>
+<p>这些架构常把 MoE、KV 压缩、稀疏注意力和计算复用结合起来。它们分别减少激活参数、缓存、历史读取或重复计算，但也可能丢失信息。例如，稀疏选择器漏掉了关键 token，后续层增加计算也未必能补回来。</p>
+<p>下面按这些维度比较 OpenAI、Anthropic、Gemini、Meta Muse、Kimi、DeepSeek、GLM、MiniMax 和文心 ERNIE。公开材料并不均匀：有些能看到模块与 layout，有些主要披露能力。这些披露差异限制了能够进行的架构比较。</p>
+<h2 id="four-accounts">权重、计算、KV cache 和通信</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>资源项</th>
+<th>成本来自哪里</th>
+<th>容易漏算什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>常驻权重</td>
+<td>所有必须可用的权重及其表示开销</td>
+<td>激活专家少，仍可能需要很多设备</td>
+</tr>
+<tr>
+<td>激活计算</td>
+<td>当前 token 的专家 MLP、注意力、路由等</td>
+<td>激活参数量漏掉部分依赖上下文的工作</td>
+</tr>
+<tr>
+<td>持久状态</td>
+<td>KV、循环状态、媒体 embedding、运行时缓冲</td>
+<td>长窗口还要乘以并发量</td>
+</tr>
+<tr>
+<td>通信</td>
+<td>激活搬运、专家分发、归约与缓存传输</td>
+<td>FLOPs 变少，可能暴露网络瓶颈</td>
+</tr>
+</tbody>
+</table></div>
+<p>用一个假设比较：把总量 200B、激活 20B 的 MoE，与 70B 稠密模型，都存成每权重两字节。原始权重存储约为 400 GB 与 140 GB；在暂不计注意力和其他开销时，每 token 参数乘法工作大致随 20B 与 70B 成比例。稠密模型占用的权重显存更少，MoE 的单 token 计算量更小。要比较延迟，还得加上注意力和通信开销。</p>
+<section class="experiment" data-demo="architecture" aria-labelledby="architecture-title">
+<span class="evidence-label">存储估算</span>
+<h3 id="architecture-title">激活参数少，不等于常驻权重少。</h3>
+<p class="experiment-intro">示意 MoE：总参数 200B、激活 20B、每个权重 2 字节；32 个并发请求各占 2 GB KV 状态。改变激活量，观察哪些存储仍然存在。</p>
+<div class="experiment-controls">
+<label><span>总参数 <output data-value="total">200B</output></span><input aria-label="总参数量，单位十亿" name="total" type="range" min="100" max="1000" step="50" value="200"></label>
+<label><span>激活参数 <output data-value="active">20B</output></span><input aria-label="激活参数量，单位十亿" name="active" type="range" min="1" max="100" value="20"></label>
+<label><span>每个权重的字节数 <output data-value="bytes">2</output></span><input aria-label="每个权重的字节数" name="bytes" type="range" min="1" max="4" value="2"></label>
+<label><span>并发请求 <output data-value="requests">32</output></span><input aria-label="并发请求数" name="requests" type="range" min="1" max="128" value="32"></label>
+<label><span>每请求 KV 状态 <output data-value="kv">2.00 GB</output></span><input aria-label="每请求 KV 状态，单位十进制 GB" name="kv" type="range" min="0" max="8" step="0.25" value="2"></label>
+</div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="weights">400 GB</strong><span>全部常驻权重</span></div><div><strong data-result="cache">64 GB</strong><span>并发 KV 状态</span></div><div><strong data-result="memory">464 GB</strong><span>以上两项之和</span></div></div>
+<div class="ledger-bar" aria-hidden="true"><span data-bar="weights" style="width:86.2069%"></span><span data-bar="cache" style="width:13.7931%"></span></div>
+<p class="experiment-explanation" data-result="detail">激活参数占比为 10.0%。在本示意中，只改变它不会减少常驻权重存储。</p>
+<p class="experiment-footnote">使用十进制 GB，假设全部权重常驻整个系统。KV 大小是独立输入，不由激活参数推算。未计入量化元数据、激活、工作区、复制与分片开销。这是存储算术，不是延迟或总显存预测；权重卸载会改变假设。</p>
+</section>
+
+<p>服务阶段可用一个粗略模型，对照计算、HBM 流量与互连的时间：</p>
+<div class="math-block">T_{\mathrm{step}}\approx\max\left(\frac{F}{C},\frac{D_{\mathrm{HBM}}}{B_{\mathrm{HBM}}},\frac{D_{\mathrm{net}}}{B_{\mathrm{net}}}\right)+T_{\mathrm{unhidden}}.</div>
+
+<p>这是假设大量重叠的乐观模型。<code>F</code> 是工作量，<code>C</code> 是实际计算速率，<code>D</code> 是搬运字节，<code>B</code> 是实际带宽，末项是无法被隐藏的开销。依赖、负载不均和排队都可能让现实更差，不能把设备峰值 FLOPs 直接当作不规则负载的实际速率。</p>
+<p>评估一项架构设计，需要指出预算中哪一项占主导，以及降低该项成本时损失了什么信息。</p>
+<h2 id="moe">MoE 的计算与通信瓶颈</h2>
+<p>稀疏专家使模型携带的容量可以大于单 token 执行的容量。DeepSeek-V3 报告把路由、负载平衡、数值和训练基础设施放在一起描述，说明 MoE 不只是若干小 MLP 的集合。激活哪个专家，同时影响学习和分发。<sup class="citation" id="cite-deepseek-v3-1"><a href="#ref-deepseek-v3" aria-label="参考文献 1: DeepSeek-V3 Technical Report">[1]</a></sup></p>
+<p>如果路由器把过多流量发给少数专家，一些设备会闲着，另一些设备排队。增加专家并行可以减少单设备权重，却增加通信；batch 大小又决定专家工作能否充分合批。这些选择是耦合的。</p>
+<p>vLLM 的 Muse Spark Open 实现报告给出了总量 816B、每 token 激活 42B、专家前后的 latent 投影，以及局部与全局注意力混合。激活参数量主要影响计算，总参数量决定权重存储，注意力模式影响 KV cache。这些细节只适用于 <strong>Spark Open</strong>，闭源 Muse 版本是否采用相同设计尚不清楚。<sup class="citation" id="cite-vllm-muse-2026-1"><a href="#ref-vllm-muse-2026" aria-label="参考文献 2: Day 0 support for Muse Spark Open on vLLM">[2]</a></sup></p>
+<p>因此，MoE 结果需要同时说明并行方案。专家散在慢互连两侧，激活参数再少也可能很贵；同步少一些的稠密模型，在目标 batch 下反而可能赢。部署本身就是比较的一部分。</p>
+<h2 id="attention">高效注意力省了什么，又可能丢掉什么</h2>
+<p>高效注意力包含几类不同优化，减少的计算和存储开销并不相同。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>什么变便宜</th>
+<th>应检查什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>KV 头共享或 latent KV</td>
+<td>每 token 存储状态</td>
+<td>压缩表示保留了哪些区别</td>
+</tr>
+<tr>
+<td>滑动窗口加全局层</td>
+<td>多数层对远距离历史的访问</td>
+<td>远处信息在哪些位置进入计算</td>
+</tr>
+<tr>
+<td>循环或线性注意力状态</td>
+<td>维护有界历史摘要</td>
+<td>后来的问题是否需要已被覆盖的细节</td>
+</tr>
+<tr>
+<td>稀疏 token／块选择</td>
+<td>对全部历史做昂贵注意力</td>
+<td>选择器能否找到决定性证据</td>
+</tr>
+<tr>
+<td>分层压缩</td>
+<td>远处历史的存储与读取</td>
+<td>粗粒度摘要是否保留所需精度</td>
+</tr>
+</tbody>
+</table></div>
+<p>DeepSeek-V2 的 MLA 压缩每 token 注意力状态；V3.2 的 DSA 改变哪些历史获得昂贵注意力；V4 又加入压缩注意力设计。它们不是同一优化的三个名称：压缩状态仍可被稠密搜索，稀疏访问仍可能依赖很大的缓存。<sup class="citation" id="cite-deepseek-v2-1"><a href="#ref-deepseek-v2" aria-label="参考文献 3: DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model">[3]</a></sup> <sup class="citation" id="cite-deepseek32-1"><a href="#ref-deepseek32" aria-label="参考文献 4: DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models">[4]</a></sup> <sup class="citation" id="cite-deepseek-v4-1"><a href="#ref-deepseek-v4" aria-label="参考文献 5: DeepSeek-V4 Technical Report">[5]</a></sup></p>
+<p>Kimi K3 的混合注意力、MiniMax 的 Lightning Attention 路线，把廉价状态传播与部分层更强的访问能力组合起来；MiniMax Sparse Attention 研究块选择和 kernel 设计；GLM-5 将稀疏注意力用于面向 agent 工程的系统。报告揭示了不同运行选择，而不是 full attention 的唯一最优替代品。<sup class="citation" id="cite-kimi3-1"><a href="#ref-kimi3" aria-label="参考文献 6: Kimi K3 Technical Report">[6]</a></sup> <sup class="citation" id="cite-minimax01-1"><a href="#ref-minimax01" aria-label="参考文献 7: MiniMax-01: Scaling Foundation Models with Lightning Attention">[7]</a></sup> <sup class="citation" id="cite-minimax-sparse-1"><a href="#ref-minimax-sparse" aria-label="参考文献 8: MiniMax Sparse Attention">[8]</a></sup> <sup class="citation" id="cite-glm5-1"><a href="#ref-glm5" aria-label="参考文献 9: GLM-5: from Vibe Coding to Agentic Engineering">[9]</a></sup></p>
+<p>选择器可能给下游推理施加 <strong>召回率上限</strong>：假设昂贵推理器看到正确块就能解题，但检索或稀疏选择器有 10% 的概率漏掉它。若不改变访问路径，推理器变强也修不好这些漏检。这是思想实验；真实模型可能有冗余路径与分布式信息，因此仍然需要分别测试检索和下游推理。</p>
+<p>一个有用压力测试是：把修正放进远离原事实的一句普通话里，要求模型做出必须因此反转的决定，再改变距离、重复次数和压缩程度。如果模型找到了醒目的名字，却丢掉修正，那么它通过的就不是持久 agent 所需的测试。</p>
+<h2 id="families">九个模型家族的公开架构信息</h2>
+<p>下表挑选对本文有用的公开机制。每行是技术谱系的一部分，不是完整清单或“最新模型”排行榜。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>家族</th>
+<th>主要报告与版本</th>
+<th>已公开的设计及未披露部分</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OpenAI</td>
+<td>GPT-3 → GPT-4/4o → 推理系统卡；gpt-oss 是独立开放分支</td>
+<td>产品能力和评测显著演进；gpt-oss 披露 MoE 与注意力细节，但不能证明闭源 GPT 内部实现。<sup class="citation" id="cite-gpt4-1"><a href="#ref-gpt4" aria-label="参考文献 10: GPT-4 Technical Report">[10]</a></sup> <sup class="citation" id="cite-gpt-oss-1"><a href="#ref-gpt-oss" aria-label="参考文献 11: gpt-oss-120b &amp; gpt-oss-20b Model Card">[11]</a></sup> <sup class="citation" id="cite-gpt6-1"><a href="#ref-gpt6" aria-label="参考文献 12: GPT-6.2 System Card">[12]</a></sup></td>
+</tr>
+<tr>
+<td>Anthropic</td>
+<td>Constitutional AI、Claude 系统卡、agent 工程报告</td>
+<td>反馈、工具与执行系统是可见研究轴；所引系统卡未披露完整的当前注意力与优化器配方。<sup class="citation" id="cite-constitutional-1"><a href="#ref-constitutional" aria-label="参考文献 13: Constitutional AI: Harmlessness from AI Feedback">[13]</a></sup> <sup class="citation" id="cite-claude-current-1"><a href="#ref-claude-current" aria-label="参考文献 14: Claude Fable 5.2 and Claude Mythos 5.2 System Card">[14]</a></sup></td>
+</tr>
+<tr>
+<td>Google / Gemini</td>
+<td>Gemini → 1.5 → 2.5，以及后续模型卡</td>
+<td>可研究原生多模态、稀疏容量、长上下文与推理预算；能力声明不是完整模块图。<sup class="citation" id="cite-gemini1-1"><a href="#ref-gemini1" aria-label="参考文献 15: Gemini: A Family of Highly Capable Multimodal Models">[15]</a></sup> <sup class="citation" id="cite-gemini15-1"><a href="#ref-gemini15" aria-label="参考文献 16: Gemini 1.5: Unlocking multimodal understanding across millions of tokens of context">[16]</a></sup> <sup class="citation" id="cite-gemini25-1"><a href="#ref-gemini25" aria-label="参考文献 17: Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities">[17]</a></sup> <sup class="citation" id="cite-gemini3-1"><a href="#ref-gemini3" aria-label="参考文献 18: Gemini 3 Pro Model Card">[18]</a></sup></td>
+</tr>
+<tr>
+<td>Meta / Muse</td>
+<td>Llama 谱系、Chameleon/Transfusion、Muse Spark Open 与 Muse 产品发布</td>
+<td>早期融合、生成目标和开放推理架构有具体证据；这里的 Muse 是 Meta 前沿家族，闭源产品的记忆算法仍未知。<sup class="citation" id="cite-meta-llama4-1"><a href="#ref-meta-llama4" aria-label="参考文献 19: Llama 4 Model Card">[19]</a></sup> <sup class="citation" id="cite-transfusion-1"><a href="#ref-transfusion" aria-label="参考文献 20: Transfusion: Predict the Next Token and Diffuse Images with One Multi-Modal Model">[20]</a></sup> <sup class="citation" id="cite-muse-open-1"><a href="#ref-muse-open" aria-label="参考文献 21: Muse Spark Open — Meta OSS Cookbook">[21]</a></sup> <sup class="citation" id="cite-muse-wonder-1"><a href="#ref-muse-wonder" aria-label="参考文献 22: Introducing Muse Wonder and Muse Wonder Full: Frontier Models for Agents">[22]</a></sup></td>
+</tr>
+<tr>
+<td>Kimi</td>
+<td>k1.5 → K2 → K2.5 → K3</td>
+<td>RL 预算、大 MoE 训练、视觉 agent 与混合注意力是不同阶段；协调者行为与注意力设计解决不同问题。<sup class="citation" id="cite-kimi15-1"><a href="#ref-kimi15" aria-label="参考文献 23: Kimi k1.5: Scaling Reinforcement Learning with LLMs">[23]</a></sup> <sup class="citation" id="cite-kimi2-1"><a href="#ref-kimi2" aria-label="参考文献 24: Kimi K2: Open Agentic Intelligence">[24]</a></sup> <sup class="citation" id="cite-kimi25-1"><a href="#ref-kimi25" aria-label="参考文献 25: Kimi K2.5: Visual Agentic Intelligence">[25]</a></sup> <sup class="citation" id="cite-kimi3-2"><a href="#ref-kimi3" aria-label="参考文献 6: Kimi K3 Technical Report">[6]</a></sup></td>
+</tr>
+<tr>
+<td>DeepSeek</td>
+<td>V2/V3 → V3.2/V4，另有 R1 推理路线</td>
+<td>可以分开研究 KV 压缩、路由、MTP、稀疏访问与后训练；R1-Zero 不等于完整 R1 流程。<sup class="citation" id="cite-deepseek-v3-2"><a href="#ref-deepseek-v3" aria-label="参考文献 1: DeepSeek-V3 Technical Report">[1]</a></sup> <sup class="citation" id="cite-deepseek-r1-1"><a href="#ref-deepseek-r1" aria-label="参考文献 26: DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning">[26]</a></sup> <sup class="citation" id="cite-deepseek-v4-2"><a href="#ref-deepseek-v4" aria-label="参考文献 5: DeepSeek-V4 Technical Report">[5]</a></sup></td>
+</tr>
+<tr>
+<td>GLM / 智谱</td>
+<td>GLM → GLM-4.5 → GLM-5</td>
+<td>目标走向 agent／推理／代码负载，后续报告将稀疏注意力与 agent 训练系统连接起来。<sup class="citation" id="cite-glm-1"><a href="#ref-glm" aria-label="参考文献 27: GLM: General Language Model Pretraining with Autoregressive Blank Infilling">[27]</a></sup> <sup class="citation" id="cite-glm45-1"><a href="#ref-glm45" aria-label="参考文献 28: GLM-4.5: Agentic, Reasoning, and Coding (ARC) Foundation Models">[28]</a></sup> <sup class="citation" id="cite-glm5-2"><a href="#ref-glm5" aria-label="参考文献 9: GLM-5: from Vibe Coding to Agentic Engineering">[9]</a></sup></td>
+</tr>
+<tr>
+<td>MiniMax</td>
+<td>MiniMax-01 → M1，以及 Sparse Attention</td>
+<td>循环式效率、长推理、选择性全局访问体现不同上下文成本取舍；最大上下文不是记忆正确性保证。<sup class="citation" id="cite-minimax01-2"><a href="#ref-minimax01" aria-label="参考文献 7: MiniMax-01: Scaling Foundation Models with Lightning Attention">[7]</a></sup> <sup class="citation" id="cite-minimax-m1-1"><a href="#ref-minimax-m1" aria-label="参考文献 29: MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention">[29]</a></sup> <sup class="citation" id="cite-minimax-sparse-2"><a href="#ref-minimax-sparse" aria-label="参考文献 8: MiniMax Sparse Attention">[8]</a></sup></td>
+</tr>
+<tr>
+<td>文心 / 百度 ERNIE</td>
+<td>ERNIE 3.0 → 4.5 → 5.5 Flash Base；VHA、Multi-View MoE、ECHO</td>
+<td>知识目标、分阶段多模态共享、头／路由效率、未来 token 监督有不同机制；基础模型报告不揭示部署助手的全部训练配方。<sup class="citation" id="cite-ernie3-1"><a href="#ref-ernie3" aria-label="参考文献 30: ERNIE 3.0: Large-scale Knowledge Enhanced Pre-training for Language Understanding and Generation">[30]</a></sup> <sup class="citation" id="cite-ernie45-1"><a href="#ref-ernie45" aria-label="参考文献 31: ERNIE 4.5 Technical Report">[31]</a></sup> <sup class="citation" id="cite-ernie55-1"><a href="#ref-ernie55" aria-label="参考文献 32: ERNIE 5.5 Flash Base">[32]</a></sup> <sup class="citation" id="cite-ernie-vha-1"><a href="#ref-ernie-vha" aria-label="参考文献 33: Virtual Head Attention">[33]</a></sup> <sup class="citation" id="cite-ernie-multi-router-1"><a href="#ref-ernie-multi-router" aria-label="参考文献 34: Multi-View MoE: Letting Every Router Shape Expert Computation">[34]</a></sup> <sup class="citation" id="cite-ernie-echo-1"><a href="#ref-ernie-echo" aria-label="参考文献 35: ECHO: Efficient Causal Self-Recursion Beyond Auxiliary Multi-Token Prediction">[35]</a></sup></td>
+</tr>
+</tbody>
+</table></div>
+<p>部分报告只披露能力和训练阶段，没有给出具体架构。闭源模型变强，并不能分辨架构、数据、优化各贡献多少。相关开放版本的内部结构，不能直接用于补全闭源模型的实现。</p>
+<h2 id="co-design">训练设计对推理的影响</h2>
+<p>多 token 预测说明了为什么不能只从推理读架构。DeepSeek-V3 在训练时使用未来 token 监督，并讨论把 MTP 模块用于投机；ERNIE 的 ECHO 探索共享循环计算。即使部署没有开启草稿路径，方法仍可能改善表示；训练收益与服务加速需要分别举证。<sup class="citation" id="cite-deepseek-v3-3"><a href="#ref-deepseek-v3" aria-label="参考文献 1: DeepSeek-V3 Technical Report">[1]</a></sup> <sup class="citation" id="cite-ernie-echo-2"><a href="#ref-ernie-echo" aria-label="参考文献 35: ECHO: Efficient Causal Self-Recursion Beyond Auxiliary Multi-Token Prediction">[35]</a></sup></p>
+<p>训练和 rollout 的数值一致性也值得检查。近期 vLLM 工作测量了相同权重在两种执行方式下的 log-probability 差异，并做了对齐。Kernel 改动可能同时影响吞吐和训练使用的概率值；具体收益需要在相同配置下比较。<sup class="citation" id="cite-vllm-consistency-2026-1"><a href="#ref-vllm-consistency-2026" aria-label="参考文献 36: Finish RL Training Faster: Bitwise-Consistent, High-Performance, Agent-Driven">[36]</a></sup></p>
+<p>多模态的 serving 部署也受架构影响。编码／预填充／解码拆分，使服务资源能够独立适应图像密集或语音密集的负载。共享骨干不会强制所有阶段放在同一设备，也不会让编码免费。<sup class="citation" id="cite-vllm-epd-2026-1"><a href="#ref-vllm-epd-2026" aria-label="参考文献 37: Encoder Disaggregation in vLLM: Scaling Multimodal Serving with EPD">[37]</a></sup></p>
+<p>按资源比较，可以分离不同架构改动的影响。Raschka 的近期技术综述把残差路径变化、压缩注意力与激活参数比例分开，便于逐项比较它们对计算、显存和通信的影响。<sup class="citation" id="cite-raschka-architecture-2026-1"><a href="#ref-raschka-architecture-2026" aria-label="参考文献 38: Recent Developments in LLM Architectures: KV Sharing, mHC, and Compressed Attention">[38]</a></sup></p>
+<h2 id="prediction">在什么配置下比较架构</h2>
+<p>对长任务 agent，相关成本包括 <strong>状态存储、选择性访问和状态传输</strong>。Batch-one 交互、批量推理和音视频流对这些操作的要求不同，架构比较需要明确各自的运行点。</p>
+<p>这些设计都有代价。更好的 kernel 还在扩大稠密注意力的适用范围；循环状态可能丢掉关键证据，路由也可能吃掉稀疏算术省下的时间。在真正关心的任务上，数据与训练配方的改进还可能盖过适度的系统优势。</p>
+<p>一种比较方式是固定质量要求，再 sweep 上下文长度、并发和拓扑。常驻权重、cache 增长、通信、prefill、decode、尾延迟，要和移动或修正证据后出现的错误放在同一张表里。比较训练时，数据与优化预算也要尽量对齐。</p>
+<p>把任务质量、延迟和 GPU-hours 画在一起，再检查各配置下的失败样本，才能看出压缩、路由和状态传输分别影响了什么。</p>
+<p>相关算例见：<a href="sparse-attention-cost.zh.html">稀疏注意力与成本</a>区分算术、KV 流量与完整运行时间；<a href="gpu-budget.zh.html">GPU 卡量规划</a>从 serving 需求和剩余训练窗口推导带前提的模型规模上限。</p><section class="references" aria-labelledby="references"><h2 id="references">参考文献</h2><ol><li id="ref-deepseek-v3"><a class="ref-title" href="https://arxiv.org/html/2412.19437v2">DeepSeek-V3 Technical Report</a> · 2024 <a class="ref-back" href="#cite-deepseek-v3-1" aria-label="返回正文引用 1.1">↩1</a> <a class="ref-back" href="#cite-deepseek-v3-2" aria-label="返回正文引用 1.2">↩2</a> <a class="ref-back" href="#cite-deepseek-v3-3" aria-label="返回正文引用 1.3">↩3</a></li><li id="ref-vllm-muse-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-10-15-muse-spark-open">Day 0 support for Muse Spark Open on vLLM</a> · 2026 <a class="ref-back" href="#cite-vllm-muse-2026-1" aria-label="返回正文引用 2.1">↩</a></li><li id="ref-deepseek-v2"><a class="ref-title" href="https://arxiv.org/html/2405.04434v5">DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model</a> · 2024 <a class="ref-back" href="#cite-deepseek-v2-1" aria-label="返回正文引用 3.1">↩</a></li><li id="ref-deepseek32"><a class="ref-title" href="https://arxiv.org/html/2512.02556v1">DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models</a> · 2025 <a class="ref-back" href="#cite-deepseek32-1" aria-label="返回正文引用 4.1">↩</a></li><li id="ref-deepseek-v4"><a class="ref-title" href="https://arxiv.org/html/2606.19348v1">DeepSeek-V4 Technical Report</a> · 2026 <a class="ref-back" href="#cite-deepseek-v4-1" aria-label="返回正文引用 5.1">↩1</a> <a class="ref-back" href="#cite-deepseek-v4-2" aria-label="返回正文引用 5.2">↩2</a></li><li id="ref-kimi3"><a class="ref-title" href="https://arxiv.org/html/2607.24653v1">Kimi K3 Technical Report</a> · 2026 <a class="ref-back" href="#cite-kimi3-1" aria-label="返回正文引用 6.1">↩1</a> <a class="ref-back" href="#cite-kimi3-2" aria-label="返回正文引用 6.2">↩2</a></li><li id="ref-minimax01"><a class="ref-title" href="https://arxiv.org/pdf/2501.08313">MiniMax-01: Scaling Foundation Models with Lightning Attention</a> · 2025 <a class="ref-back" href="#cite-minimax01-1" aria-label="返回正文引用 7.1">↩1</a> <a class="ref-back" href="#cite-minimax01-2" aria-label="返回正文引用 7.2">↩2</a></li><li id="ref-minimax-sparse"><a class="ref-title" href="https://arxiv.org/html/2606.13392v1">MiniMax Sparse Attention</a> · 2026 <a class="ref-back" href="#cite-minimax-sparse-1" aria-label="返回正文引用 8.1">↩1</a> <a class="ref-back" href="#cite-minimax-sparse-2" aria-label="返回正文引用 8.2">↩2</a></li><li id="ref-glm5"><a class="ref-title" href="https://arxiv.org/html/2602.15763v1">GLM-5: from Vibe Coding to Agentic Engineering</a> · 2026 <a class="ref-back" href="#cite-glm5-1" aria-label="返回正文引用 9.1">↩1</a> <a class="ref-back" href="#cite-glm5-2" aria-label="返回正文引用 9.2">↩2</a></li><li id="ref-gpt4"><a class="ref-title" href="https://arxiv.org/html/2303.08774v6">GPT-4 Technical Report</a> · 2023 <a class="ref-back" href="#cite-gpt4-1" aria-label="返回正文引用 10.1">↩</a></li><li id="ref-gpt-oss"><a class="ref-title" href="https://arxiv.org/html/2508.10925v1">gpt-oss-120b &amp; gpt-oss-20b Model Card</a> · 2025 <a class="ref-back" href="#cite-gpt-oss-1" aria-label="返回正文引用 11.1">↩</a></li><li id="ref-gpt6"><a class="ref-title" href="https://deploymentsafety.openai.com/gpt-6-2-astra-sol">GPT-6.2 System Card</a> · 2026 <a class="ref-back" href="#cite-gpt6-1" aria-label="返回正文引用 12.1">↩</a></li><li id="ref-constitutional"><a class="ref-title" href="https://arxiv.org/html/2212.08073v1">Constitutional AI: Harmlessness from AI Feedback</a> · 2022 <a class="ref-back" href="#cite-constitutional-1" aria-label="返回正文引用 13.1">↩</a></li><li id="ref-claude-current"><a class="ref-title" href="https://assets.claude.com/27d60918d218125e7504bc7354c4b4626ec56b11.pdf">Claude Fable 5.2 and Claude Mythos 5.2 System Card</a> · 2026 <a class="ref-back" href="#cite-claude-current-1" aria-label="返回正文引用 14.1">↩</a></li><li id="ref-gemini1"><a class="ref-title" href="https://arxiv.org/html/2312.11805v5">Gemini: A Family of Highly Capable Multimodal Models</a> · 2023 <a class="ref-back" href="#cite-gemini1-1" aria-label="返回正文引用 15.1">↩</a></li><li id="ref-gemini15"><a class="ref-title" href="https://arxiv.org/html/2403.05530v5">Gemini 1.5: Unlocking multimodal understanding across millions of tokens of context</a> · 2024 <a class="ref-back" href="#cite-gemini15-1" aria-label="返回正文引用 16.1">↩</a></li><li id="ref-gemini25"><a class="ref-title" href="https://arxiv.org/html/2507.06261v1">Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities</a> · 2025 <a class="ref-back" href="#cite-gemini25-1" aria-label="返回正文引用 17.1">↩</a></li><li id="ref-gemini3"><a class="ref-title" href="https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-Pro-Model-Card.pdf">Gemini 3 Pro Model Card</a> · 2025 / updated 2026 <a class="ref-back" href="#cite-gemini3-1" aria-label="返回正文引用 18.1">↩</a></li><li id="ref-meta-llama4"><a class="ref-title" href="https://github.com/meta-llama/llama-models/blob/main/models/llama4/MODEL_CARD.md">Llama 4 Model Card</a> · 2025 <a class="ref-back" href="#cite-meta-llama4-1" aria-label="返回正文引用 19.1">↩</a></li><li id="ref-transfusion"><a class="ref-title" href="https://arxiv.org/html/2408.11039v1">Transfusion: Predict the Next Token and Diffuse Images with One Multi-Modal Model</a> · 2024 <a class="ref-back" href="#cite-transfusion-1" aria-label="返回正文引用 20.1">↩</a></li><li id="ref-muse-open"><a class="ref-title" href="https://github.com/meta-models/meta-oss-cookbook/tree/main/muse-spark">Muse Spark Open — Meta OSS Cookbook</a> · 2026 <a class="ref-back" href="#cite-muse-open-1" aria-label="返回正文引用 21.1">↩</a></li><li id="ref-muse-wonder"><a class="ref-title" href="https://about.fb.com/news/2026/10/introducing-muse-wonder-models/">Introducing Muse Wonder and Muse Wonder Full: Frontier Models for Agents</a> · 2026 <a class="ref-back" href="#cite-muse-wonder-1" aria-label="返回正文引用 22.1">↩</a></li><li id="ref-kimi15"><a class="ref-title" href="https://arxiv.org/html/2501.12599v1">Kimi k1.5: Scaling Reinforcement Learning with LLMs</a> · 2025 <a class="ref-back" href="#cite-kimi15-1" aria-label="返回正文引用 23.1">↩</a></li><li id="ref-kimi2"><a class="ref-title" href="https://arxiv.org/html/2507.20534v1">Kimi K2: Open Agentic Intelligence</a> · 2025 <a class="ref-back" href="#cite-kimi2-1" aria-label="返回正文引用 24.1">↩</a></li><li id="ref-kimi25"><a class="ref-title" href="https://raw.githubusercontent.com/MoonshotAI/Kimi-K2.5/master/tech_report.pdf">Kimi K2.5: Visual Agentic Intelligence</a> · 2026 <a class="ref-back" href="#cite-kimi25-1" aria-label="返回正文引用 25.1">↩</a></li><li id="ref-deepseek-r1"><a class="ref-title" href="https://arxiv.org/html/2501.12948v1">DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning</a> · 2025 <a class="ref-back" href="#cite-deepseek-r1-1" aria-label="返回正文引用 26.1">↩</a></li><li id="ref-glm"><a class="ref-title" href="https://arxiv.org/html/2103.10360v2">GLM: General Language Model Pretraining with Autoregressive Blank Infilling</a> · 2021 <a class="ref-back" href="#cite-glm-1" aria-label="返回正文引用 27.1">↩</a></li><li id="ref-glm45"><a class="ref-title" href="https://arxiv.org/html/2508.06471v1">GLM-4.5: Agentic, Reasoning, and Coding (ARC) Foundation Models</a> · 2025 <a class="ref-back" href="#cite-glm45-1" aria-label="返回正文引用 28.1">↩</a></li><li id="ref-minimax-m1"><a class="ref-title" href="https://arxiv.org/html/2506.13585v1">MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention</a> · 2025 <a class="ref-back" href="#cite-minimax-m1-1" aria-label="返回正文引用 29.1">↩</a></li><li id="ref-ernie3"><a class="ref-title" href="https://arxiv.org/pdf/2107.02137">ERNIE 3.0: Large-scale Knowledge Enhanced Pre-training for Language Understanding and Generation</a> · 2021 <a class="ref-back" href="#cite-ernie3-1" aria-label="返回正文引用 30.1">↩</a></li><li id="ref-ernie45"><a class="ref-title" href="https://raw.githubusercontent.com/PaddlePaddle/ERNIE/release/v1.5/docs/ERNIE_4_5_Technical_Report.pdf">ERNIE 4.5 Technical Report</a> · 2025 <a class="ref-back" href="#cite-ernie45-1" aria-label="返回正文引用 31.1">↩</a></li><li id="ref-ernie55"><a class="ref-title" href="https://ernie.baidu.com/release/ernie-5-5-flash-base/">ERNIE 5.5 Flash Base</a> · 2026 <a class="ref-back" href="#cite-ernie55-1" aria-label="返回正文引用 32.1">↩</a></li><li id="ref-ernie-vha"><a class="ref-title" href="https://arxiv.org/html/2610.17959v1">Virtual Head Attention</a> · 2026 <a class="ref-back" href="#cite-ernie-vha-1" aria-label="返回正文引用 33.1">↩</a></li><li id="ref-ernie-multi-router"><a class="ref-title" href="https://arxiv.org/html/2610.40577v1">Multi-View MoE: Letting Every Router Shape Expert Computation</a> · 2026 <a class="ref-back" href="#cite-ernie-multi-router-1" aria-label="返回正文引用 34.1">↩</a></li><li id="ref-ernie-echo"><a class="ref-title" href="https://arxiv.org/html/2610.24766v1">ECHO: Efficient Causal Self-Recursion Beyond Auxiliary Multi-Token Prediction</a> · 2026 <a class="ref-back" href="#cite-ernie-echo-1" aria-label="返回正文引用 35.1">↩1</a> <a class="ref-back" href="#cite-ernie-echo-2" aria-label="返回正文引用 35.2">↩2</a></li><li id="ref-vllm-consistency-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-10-14-train-inference-consistency">Finish RL Training Faster: Bitwise-Consistent, High-Performance, Agent-Driven</a> · 2026 <a class="ref-back" href="#cite-vllm-consistency-2026-1" aria-label="返回正文引用 36.1">↩</a></li><li id="ref-vllm-epd-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-11-11-encoder-disaggregation-epd">Encoder Disaggregation in vLLM: Scaling Multimodal Serving with EPD</a> · 2026 <a class="ref-back" href="#cite-vllm-epd-2026-1" aria-label="返回正文引用 37.1">↩</a></li><li id="ref-raschka-architecture-2026"><a class="ref-title" href="https://magazine.sebastianraschka.com/p/recent-developments-in-llm-architectures">Recent Developments in LLM Architectures: KV Sharing, mHC, and Compressed Attention</a> · 2026 <a class="ref-back" href="#cite-raschka-architecture-2026-1" aria-label="返回正文引用 38.1">↩</a></li></ol></section><nav class="article-end" aria-label="更多文章"><a href="context-and-memory.zh.html"><small>上一篇</small>长上下文与 Agent 记忆</a><a href="games-and-self-play.zh.html"><small>下一篇</small>Self-Play：对手分布与能力迁移</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.zh.xml">RSS</a></footer></body></html>

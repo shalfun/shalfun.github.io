@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Self-Play: Opponent Populations and Transfer · Shalfun</title><meta name="description" content="Win rate against the previous checkpoint is insufficient to evaluate self-play. Opponent pools, move legality, and transfer to other games need separate evaluation."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/games-and-self-play.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/games-and-self-play.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/games-and-self-play.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/games-and-self-play.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="Self-Play: Opponent Populations and Transfer"><meta property="og:description" content="Win rate against the previous checkpoint is insufficient to evaluate self-play. Opponent pools, move legality, and transfer to other games need separate evaluation."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/games-and-self-play.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/games-and-self-play.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Self-Play: Opponent Populations and Transfer", "description": "Win rate against the previous checkpoint is insufficient to evaluate self-play. Opponent pools, move legality, and transfer to other games need separate evaluation.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/games-and-self-play.html", "image": "https://shalfun.github.io/blog/assets/covers/games-and-self-play.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="games-and-self-play.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="games-and-self-play.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>Self-Play: Opponent Populations and Transfer</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="TextArena paper">Topic date <time class="article-date" datetime="2025-04-15">2025.04.15</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#three-loops">Three self-play settings</a></li>
+<li><a href="#opponent-distribution">The opponent distribution is part of the objective</a></li>
+<li><a href="#league">Opponent-pool composition and maintenance cost</a></li>
+<li><a href="#three-skills">Move legality, strategy, and generalization</a></li>
+<li><a href="#grounding">Feedback for self-generated tasks</a></li>
+<li><a href="#programs">Generating a controller program</a></li>
+<li><a href="#evaluation">Adversarial testing and transfer evaluation</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#three-loops">Three self-play settings</a></li>
+<li><a href="#opponent-distribution">The opponent distribution is part of the objective</a></li>
+<li><a href="#league">Opponent-pool composition and maintenance cost</a></li>
+<li><a href="#three-skills">Move legality, strategy, and generalization</a></li>
+<li><a href="#grounding">Feedback for self-generated tasks</a></li>
+<li><a href="#programs">Generating a controller program</a></li>
+<li><a href="#evaluation">Adversarial testing and transfer evaluation</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/games-and-self-play.svg" alt="Three strategies form a cycle; a population mixes opponents while an independent evaluation set measures transfer." width="800" height="420"></figure>
+<p>Win rate is defined against an opponent distribution. In a non-transitive game, an 80% win rate against the previous checkpoint does not imply improvement against earlier policies or a broader population.</p>
+<p>Self-play provides relatively cheap outcomes and an adaptive curriculum, while also changing the distribution used to measure progress. <strong>The opponent distribution is part of the training objective</strong>, so population design and evaluation need to be specified alongside the update rule.</p>
+<h2 id="three-loops">Three self-play settings</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Loop</th>
+<th>Who creates the challenge?</th>
+<th>What supplies feedback?</th>
+<th>Primary failure mode</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Competitive gameplay</td>
+<td>Another policy in the same environment</td>
+<td>Rules, rewards and opponent response</td>
+<td>Specializing against a narrow opponent</td>
+</tr>
+<tr>
+<td>Proposer–solver learning</td>
+<td>A model generates practice tasks</td>
+<td>Execution, reference solutions or judges</td>
+<td>Generating easy, invalid or irrelevant tasks</td>
+</tr>
+<tr>
+<td>Critic–actor iteration</td>
+<td>A critic challenges a proposed output</td>
+<td>Checks or critique</td>
+<td>Two roles agreeing on the same false premise</td>
+</tr>
+</tbody>
+</table></div>
+<p>These loops can coexist, but feedback reliability needs to be checked separately. A game's score may be objective while the quality of a generated question remains ambiguous. A critic's confident objection is not a verified counterexample.</p>
+<p>TextArena provides a shared framework for competitive text environments and online evaluation. Its paper already cautions that rankings reflect both gameplay and the ability to obey the interface. The later MindGames competition analysis makes this concrete: different games offer different levels of measurement validity, and some rankings mix strategic skill with surviving other agents' errors. <sup class="citation" id="cite-textarena-1"><a href="#ref-textarena" aria-label="Reference 1: TextArena">[1]</a></sup> <sup class="citation" id="cite-mindgames-2026-1"><a href="#ref-mindgames-2026" aria-label="Reference 2: MindGames: A Live Arena for Evaluating Social and Strategic Reasoning in Multi-Agent LLMs">[2]</a></sup></p>
+<p>A game engine establishes who won under its rules. Inferring model capabilities from that result requires a separate evaluation. The distinction matters as soon as an interface mistake can decide a match.</p>
+<h2 id="opponent-distribution">The opponent distribution is part of the objective</h2>
+<p>Let <code>π</code> be the learner, <code>ρ</code> an opponent and <code>μ</code> a distribution over opponents. The training objective is:</p>
+<div class="math-block">J(\pi;\mu)=\mathbb E_{\rho\sim\mu,\,\tau\sim(\pi,\rho,\mathcal E)}[R(\tau)].</div>
+
+<p>Changing <code>μ</code> changes what “better” means. If the only opponent repeatedly falls for the same bluff, exploiting that bluff is a rational solution to the objective. It is not evidence of broadly robust negotiation.</p>
+<p>Rock–paper–scissors makes the problem visible without an LLM. Use payoff +1 for a win, −1 for a loss and 0 for a tie:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Our action / opponent action</th>
+<th>Rock</th>
+<th>Paper</th>
+<th>Scissors</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Rock</td>
+<td>0</td>
+<td>−1</td>
+<td>+1</td>
+</tr>
+<tr>
+<td>Paper</td>
+<td>+1</td>
+<td>0</td>
+<td>−1</td>
+</tr>
+<tr>
+<td>Scissors</td>
+<td>−1</td>
+<td>+1</td>
+<td>0</td>
+</tr>
+</tbody>
+</table></div>
+<p>A learner using rock 80% of the time and each other action 10% earns <strong>+0.7</strong> against an all-scissors opponent. Against an opponent that best-responds with paper, it earns <strong>−0.7</strong>. The same policy can look excellent or terrible without changing one parameter.</p>
+<section class="experiment" data-demo="population" aria-labelledby="population-title">
+<span class="evidence-label">An opponent changes the score</span>
+<h3 id="population-title">Excellent against one opponent. Exploitable against another.</h3>
+<p class="experiment-intro">Rock–paper–scissors, with +1 for a win, −1 for a loss and 0 for a tie. Start with 80% rock and split the rest equally between paper and scissors.</p>
+<div class="experiment-controls"><label><span>Probability of rock <output data-value="rock">80.0%</output></span><input aria-label="Probability of choosing rock" name="rock" type="range" min="0" max="100" step="any" value="80"></label><div class="demo-presets" role="group" aria-label="Policy presets"><button type="button" data-mixture="uniform">Uniform mixture</button><button type="button" data-mixture="rock">Always rock</button></div></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="fixed">+0.70</strong><span>Our payoff against all-scissors</span></div><div><strong data-result="worst">−0.70</strong><span>Our payoff against a best response</span></div><div><strong data-result="exploitability">0.70</strong><span>Exploitability above value zero</span></div></div>
+<p class="experiment-explanation" data-result="detail">Our mixture: rock 80.0%, paper 10.0%, scissors 10.0%. Opponent best response: paper.</p>
+<p class="experiment-footnote">Exact expected values for this zero-sum toy; no simulated matches or LLM calls. Paper and scissors always share the remaining probability equally. A large game's best response is usually only approximated, so a tested adversary need not reveal the full exploitability.</p>
+</section>
+
+<p>In this zero-sum toy game, the equilibrium value is zero. The opponent's best-response payoff against our mixture measures its exploitability. Uniform mixing has zero exploitability; a pure action has exploitability one. In a large language game we usually cannot compute the true best response, so a learned exploitability test is a lower bound relative to the adversaries and search budget used.</p>
+<p>A rating should be accompanied by the payoff matrix. A scalar summarizes a <strong>specified</strong> tournament, while the matrix retains non-transitive structure such as A beating B, B beating C, and C beating A.</p>
+<h2 id="league">Opponent-pool composition and maintenance cost</h2>
+<p>A practical population can mix the current policy, older checkpoints, specialist exploiters, scripted baselines and independently trained agents. Each plays a different role. Old checkpoints expose forgetting. Exploiters search for weaknesses. Simple baselines detect whether a sophisticated policy has lost elementary competence.</p>
+<p>A hard opponent is not automatically a useful opponent. It may expose a missing strategy, a formatting weakness, or an interface bug. The reason for the loss needs to be identified before increasing that opponent’s sampling weight; otherwise the league can spend a great deal of compute teaching the wrong lesson.</p>
+<p>A separation of concerns is to maintain three pools: a training population whose mixture may adapt; a development population used to diagnose weaknesses; and a frozen evaluation population that never influences curriculum decisions. Add held-out rules and role assignments, not merely new random seeds for familiar games.</p>
+<p>MindGames' frozen reference-set design is useful in this light: stable opponents and a role-balanced schedule make later comparisons more interpretable. Its error attribution is equally important. If an agent “wins” because its opponent emitted an invalid move, that should not be silently counted as the same kind of evidence as a strategic win. <sup class="citation" id="cite-mindgames-2026-2"><a href="#ref-mindgames-2026" aria-label="Reference 2: MindGames: A Live Arena for Evaluating Social and Strategic Reasoning in Multi-Agent LLMs">[2]</a></sup></p>
+<p>Maintaining an opponent pool also consumes resources. Old policies need storage and evaluation; uniform matchmaking spends games on opponents already solved; aggressive adaptation can chase noise. An opponent’s marginal value depends on whether it exposes a distinct weakness that still needs training.</p>
+<h2 id="three-skills">Move legality, strategy, and generalization</h2>
+<p>Game evaluation needs to separate at least three questions:</p>
+<ol>
+<li>Can the system produce a legal action in the current state?</li>
+<li>Can it choose a strong action among legal actions?</li>
+<li>Does that skill transfer when opponents, rules, observations or goals change?</li>
+</ol>
+<p>AutoHarness demonstrates why the first should be isolated. Its generated code checks action legality and can improve the performance of a smaller model without requiring every legality decision to remain in language-model inference. The reported results cover particular tested environments; automatically generated checkers still need independent validation. <sup class="citation" id="cite-autoharness-2026-1"><a href="#ref-autoharness-2026" aria-label="Reference 3: AutoHarness: improving LLM agents by automatically synthesizing a code harness">[3]</a></sup></p>
+<p>A strong rule checker can be a valuable product component. It becomes a confounder only when a result is presented as pure model strategy. Compare both models under the same checker, and compare both checkers under the same model. Otherwise it is difficult to distinguish model gains from checker gains.</p>
+<p>The November social-games study offers a more direct learning result. It uses verifiable game outcomes to train communication and coordination, and evaluates held-out games and unseen opponents. Its gains on trained games are larger than its transfer gains, and single-seat training with frozen participants is more stable in the reported setting than simply training the whole population together. <sup class="citation" id="cite-social-games-2026-1"><a href="#ref-social-games-2026" aria-label="Reference 4: Exploring Multi-Player Social Games as Verifiable Training Grounds for Large Language Models">[4]</a></sup></p>
+<p>Holding teammates or opponents fixed makes the learner’s contribution easier to isolate. If the learner, teammates, and opponents all change at once, a better reward is harder to attribute. <strong>A stationary training phase can aid attribution</strong>, even within an evolving population.</p>
+<p>Nor does winning social deduction prove a generally trustworthy assistant. A game can legitimately reward bluffing. An assistant's task may instead require candor and respect for a user's constraints. Transfer must be evaluated under the destination task's objective, not inferred from a shared word such as “social.”</p>
+<h2 id="grounding">Feedback for self-generated tasks</h2>
+<p>Proposer–solver systems can generate many tasks. Their training value depends on validity, information content, and transfer to the target capability.</p>
+<p><em>Test-Time Self-Play</em> creates target-conditioned practice problems and trains proposer and solver policies using execution feedback. Its “without a verifier” framing concerns a strong verifier for the final target; the practice environment still grounds the learning signal. It reports a difficult regime when base-policy coverage of the correct solution is near zero. <sup class="citation" id="cite-ttsp-2026-1"><a href="#ref-ttsp-2026" aria-label="Reference 5: Test-Time Self-Play: Scaling without a Verifier">[5]</a></sup></p>
+<p>The proposer, solver, and checker need to work together: the proposer must create a worthwhile problem; the solver must have some way to learn from it; and the checker must reward what the task actually asks. Improving only the proposer can create a flood of examples that satisfy a weak checker. Improving only the checker may leave too few tasks at a useful difficulty.</p>
+<p>The 2026 self-play perspective explicitly treats data value, transfer and trustworthiness as separate research problems. It is a research agenda, not evidence that self-generated experience is unlimited in useful information. <sup class="citation" id="cite-selfplay-perspective-2026-1"><a href="#ref-selfplay-perspective-2026" aria-label="Reference 6: Toward LLM Self-Play Under Data Scarcity: Effectiveness, Generalizability, and Trustworthiness">[6]</a></sup></p>
+<p>On-policy distillation offers a related insight from outside competitive games: let the learner visit its own states, then ask a stronger teacher for dense guidance there. A novice needs feedback on the mistakes it actually makes, not only demonstrations of states visited by an expert. But a teacher's distribution still is not an infallible verifier. <sup class="citation" id="cite-opd-thinking-machines-1"><a href="#ref-opd-thinking-machines" aria-label="Reference 7: On-Policy Distillation - Thinking Machines Lab">[7]</a></sup></p>
+<h2 id="programs">Generating a controller program</h2>
+<p>A language model need not choose every frame's action forever. It can spend a development budget writing a controller, test it, freeze it and let the program execute cheaply.</p>
+<p>Coding4Games studies this distinction with standalone game-playing programs operating through visual observations and standard player inputs. Its development/test separation is valuable: the model can explore during development, but the resulting controller must work in an independent run without more model calls. <sup class="citation" id="cite-coding4games-2026-1"><a href="#ref-coding4games-2026" aria-label="Reference 8: Coding4Games: Can Modern Coding Agents Play Modern Video Games?">[8]</a></sup></p>
+<p>This moves compute across time. A controller that costs 100 units to develop and saves 2 units per episode needs more than 50 comparable episodes to repay development, before maintenance and quality differences. For a one-off puzzle, direct reasoning may win. For repeated control tasks, a reusable program can be much cheaper.</p>
+<p>Cost comparisons need both controller-development cost and per-episode cost. A generated controller and a model choosing every action can both play a game, but their cost curves differ. Held-out levels then tell us whether that upfront work produced a reusable strategy or a program specialized to the development set.</p>
+<h2 id="evaluation">Adversarial testing and transfer evaluation</h2>
+<p>Games can make reward hacking measurable as well as make rewards cheap. Hack-Verifiable TextArena deliberately includes detectable loopholes so reward hacking can be identified mechanically. This creates a valuable calibration set, while leaving unknown loopholes outside its coverage. <sup class="citation" id="cite-hackarena-2026-1"><a href="#ref-hackarena-2026" aria-label="Reference 9: Hack-Verifiable Environments:Towards Evaluating Reward Hacking at Scale">[9]</a></sup></p>
+<p>Evaluating the league requires comparison against old checkpoints, unseen opponents, changed rules, and shifted observation formats. Illegal moves, environment failures, ordinary losses, and detected exploits need separate records, supplemented by inspection of some wins. Transfer needs its own tasks and success criteria.</p>
+<p>The hypothesis is that a diverse population, with legality and exploitability tracked explicitly, transfers more reliably than training only against the latest checkpoint. Its training curve may look worse because it keeps exposing weaknesses instead of retiring them from the opponent pool.</p>
+<p>If the latest-checkpoint baseline matches the league’s held-out performance and robustness at lower cost, the added population machinery is not justified. If legal-action checking explains most of a gain, that contribution belongs to the harness. These comparisons determine how much progress the opening 80% win rate actually represents.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-textarena"><a class="ref-title" href="https://arxiv.org/html/2504.11442v2">TextArena</a> · 2025 <a class="ref-back" href="#cite-textarena-1" aria-label="Back to citation 1.1">↩</a></li><li id="ref-mindgames-2026"><a class="ref-title" href="https://arxiv.org/html/2605.29512v1">MindGames: A Live Arena for Evaluating Social and Strategic Reasoning in Multi-Agent LLMs</a> · 2026 <a class="ref-back" href="#cite-mindgames-2026-1" aria-label="Back to citation 2.1">↩1</a> <a class="ref-back" href="#cite-mindgames-2026-2" aria-label="Back to citation 2.2">↩2</a></li><li id="ref-autoharness-2026"><a class="ref-title" href="https://arxiv.org/html/2603.03329v1">AutoHarness: improving LLM agents by automatically synthesizing a code harness</a> · 2026 <a class="ref-back" href="#cite-autoharness-2026-1" aria-label="Back to citation 3.1">↩</a></li><li id="ref-social-games-2026"><a class="ref-title" href="https://arxiv.org/html/2611.31821v1">Exploring Multi-Player Social Games as Verifiable Training Grounds for Large Language Models</a> · 2026 <a class="ref-back" href="#cite-social-games-2026-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-ttsp-2026"><a class="ref-title" href="https://arxiv.org/html/2611.07367v1">Test-Time Self-Play: Scaling without a Verifier</a> · 2026 <a class="ref-back" href="#cite-ttsp-2026-1" aria-label="Back to citation 5.1">↩</a></li><li id="ref-selfplay-perspective-2026"><a class="ref-title" href="https://arxiv.org/html/2611.08908v1">Toward LLM Self-Play Under Data Scarcity: Effectiveness, Generalizability, and Trustworthiness</a> · 2026 <a class="ref-back" href="#cite-selfplay-perspective-2026-1" aria-label="Back to citation 6.1">↩</a></li><li id="ref-opd-thinking-machines"><a class="ref-title" href="https://thinkingmachines.ai/blog/on-policy-distillation/">On-Policy Distillation - Thinking Machines Lab</a> · 2025 <a class="ref-back" href="#cite-opd-thinking-machines-1" aria-label="Back to citation 7.1">↩</a></li><li id="ref-coding4games-2026"><a class="ref-title" href="https://arxiv.org/html/2611.31974v1">Coding4Games: Can Modern Coding Agents Play Modern Video Games?</a> · 2026 <a class="ref-back" href="#cite-coding4games-2026-1" aria-label="Back to citation 8.1">↩</a></li><li id="ref-hackarena-2026"><a class="ref-title" href="https://arxiv.org/html/2605.20744v1">Hack-Verifiable Environments:Towards Evaluating Reward Hacking at Scale</a> · 2026 <a class="ref-back" href="#cite-hackarena-2026-1" aria-label="Back to citation 9.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="model-architecture.html"><small>Previous post</small>LLM Architectures: MoE, Attention, and Persistent State</a><a href="agent-security.html"><small>Next post</small>Agent Security: Authorization, Compaction, and Recovery</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>

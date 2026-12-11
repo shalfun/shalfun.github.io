@@ -1,0 +1,16 @@
+<section class="experiment" data-demo="architecture" aria-labelledby="architecture-title">
+<span class="evidence-label">Storage estimate</span>
+<h3 id="architecture-title">Few active parameters do not mean few resident weights.</h3>
+<p class="experiment-intro">Illustrative MoE: 200B total, 20B active, two-byte weights, and 32 concurrent requests with 2 GB of KV state each. Change the active count and watch what stays in memory.</p>
+<div class="experiment-controls">
+<label><span>Total parameters <output data-value="total">200B</output></span><input aria-label="Total parameters in billions" name="total" type="range" min="100" max="1000" step="50" value="200"></label>
+<label><span>Active parameters <output data-value="active">20B</output></span><input aria-label="Active parameters in billions" name="active" type="range" min="1" max="100" value="20"></label>
+<label><span>Bytes per weight <output data-value="bytes">2</output></span><input aria-label="Bytes per weight" name="bytes" type="range" min="1" max="4" value="2"></label>
+<label><span>Concurrent requests <output data-value="requests">32</output></span><input aria-label="Concurrent requests" name="requests" type="range" min="1" max="128" value="32"></label>
+<label><span>KV state per request <output data-value="kv">2.00 GB</output></span><input aria-label="KV state per request in decimal gigabytes" name="kv" type="range" min="0" max="8" step="0.25" value="2"></label>
+</div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="weights">400 GB</strong><span>All resident weights</span></div><div><strong data-result="cache">64 GB</strong><span>Concurrent KV state</span></div><div><strong data-result="memory">464 GB</strong><span>Sum of these two components</span></div></div>
+<div class="ledger-bar" aria-hidden="true"><span data-bar="weights" style="width:86.2069%"></span><span data-bar="cache" style="width:13.7931%"></span></div>
+<p class="experiment-explanation" data-result="detail">The active parameter fraction is 10.0%. Changing it alone does not reduce resident weight storage in this toy.</p>
+<p class="experiment-footnote">Decimal GB; all weights are resident across the system. KV size is an independent input, not inferred from active parameters. Excludes quantization metadata, activations, workspaces, replication and sharding overhead. This is storage arithmetic, not a latency or total device-memory prediction; offloading changes the assumptions.</p>
+</section>

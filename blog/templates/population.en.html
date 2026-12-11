@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="population" aria-labelledby="population-title">
+<span class="evidence-label">An opponent changes the score</span>
+<h3 id="population-title">Excellent against one opponent. Exploitable against another.</h3>
+<p class="experiment-intro">Rock–paper–scissors, with +1 for a win, −1 for a loss and 0 for a tie. Start with 80% rock and split the rest equally between paper and scissors.</p>
+<div class="experiment-controls"><label><span>Probability of rock <output data-value="rock">80.0%</output></span><input aria-label="Probability of choosing rock" name="rock" type="range" min="0" max="100" step="any" value="80"></label><div class="demo-presets" role="group" aria-label="Policy presets"><button type="button" data-mixture="uniform">Uniform mixture</button><button type="button" data-mixture="rock">Always rock</button></div></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="fixed">+0.70</strong><span>Our payoff against all-scissors</span></div><div><strong data-result="worst">−0.70</strong><span>Our payoff against a best response</span></div><div><strong data-result="exploitability">0.70</strong><span>Exploitability above value zero</span></div></div>
+<p class="experiment-explanation" data-result="detail">Our mixture: rock 80.0%, paper 10.0%, scissors 10.0%. Opponent best response: paper.</p>
+<p class="experiment-footnote">Exact expected values for this zero-sum toy; no simulated matches or LLM calls. Paper and scissors always share the remaining probability equally. A large game's best response is usually only approximated, so a tested adversary need not reveal the full exploitability.</p>
+</section>

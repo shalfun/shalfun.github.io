@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>slime and verl: Scheduling, Policy Lag, and Recovery · Shalfun</title><meta name="description" content="Comparing slime and verl through rollout placement, trajectory reduction, policy correction, weight publication, and recovery on a fixed GPU budget."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/slime-verl.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/slime-verl.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/slime-verl.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/slime-verl.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="slime and verl: Scheduling, Policy Lag, and Recovery"><meta property="og:description" content="Comparing slime and verl through rollout placement, trajectory reduction, policy correction, weight publication, and recovery on a fixed GPU budget."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/slime-verl.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/slime-verl.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/rl-systems-model.js"></script><script defer src="assets/rl-systems-widget.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "slime and verl: Scheduling, Policy Lag, and Recovery", "description": "Comparing slime and verl through rollout placement, trajectory reduction, policy correction, weight publication, and recovery on a fixed GPU budget.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/slime-verl.html", "image": "https://shalfun.github.io/blog/assets/covers/slime-verl.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="slime-verl.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="slime-verl.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>slime and verl: Scheduling, Policy Lag, and Recovery</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="slime public introduction">Topic date <time class="article-date" datetime="2025-07-09">2025.07.09</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#snapshots">Fix the version before comparing the frameworks</a></li>
+<li><a href="#architecture">Backends, data exchange, and agent interfaces</a></li>
+<li><a href="#scheduling">“Async” refers to several independent decisions</a></li>
+<li><a href="#trajectory-contract">Trajectory fields, loss masks, and sample reduction</a></li>
+<li><a href="#policy-mismatch">There are three policies before there is a correction ratio</a></li>
+<li><a href="#old-policy-cost">Old-policy snapshot and restore costs</a></li>
+<li><a href="#staleness">Policy-lag control is also a data-selection policy</a></li>
+<li><a href="#fixed-fleet">Compare the same fleet before claiming overlap savings</a></li>
+<li><a href="#allocation">Allocate rollout GPUs by usable groups, then check learning quality</a></li>
+<li><a href="#weight-publication">Publishing weights is a consistency protocol</a></li>
+<li><a href="#recovery">Recovery needs a durable training boundary</a></li>
+<li><a href="#reported-results">verl’s reported timings and comparison conditions</a></li>
+<li><a href="#selection">Choosing for the existing stack and integration cost</a></li>
+<li><a href="#experiment">Designing the comparison</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#snapshots">Fix the version before comparing the frameworks</a></li>
+<li><a href="#architecture">Backends, data exchange, and agent interfaces</a></li>
+<li><a href="#scheduling">“Async” refers to several independent decisions</a></li>
+<li><a href="#trajectory-contract">Trajectory fields, loss masks, and sample reduction</a></li>
+<li><a href="#policy-mismatch">There are three policies before there is a correction ratio</a></li>
+<li><a href="#old-policy-cost">Old-policy snapshot and restore costs</a></li>
+<li><a href="#staleness">Policy-lag control is also a data-selection policy</a></li>
+<li><a href="#fixed-fleet">Compare the same fleet before claiming overlap savings</a></li>
+<li><a href="#allocation">Allocate rollout GPUs by usable groups, then check learning quality</a></li>
+<li><a href="#weight-publication">Publishing weights is a consistency protocol</a></li>
+<li><a href="#recovery">Recovery needs a durable training boundary</a></li>
+<li><a href="#reported-results">verl’s reported timings and comparison conditions</a></li>
+<li><a href="#selection">Choosing for the existing stack and integration cost</a></li>
+<li><a href="#experiment">Designing the comparison</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/slime-verl.svg" alt="Rollout, a queue of versioned trajectory groups, and a learner, with a weight publication loop and a durable checkpoint boundary." width="800" height="420"></figure>
+<p>An RL framework connects sampled actions to optimizer updates through tool execution, reward computation, group assembly, policy statistics, and weight publication. Scheduling these stages affects both throughput and the experience that reaches the learner.</p>
+<p><strong>slime exposes a fairly direct Megatron–SGLang path, with rollout and data contracts close to the underlying stack. verl puts a broader engine abstraction in front of those choices, alongside schedulers for colocated and separate resources.</strong> Both have substantial async machinery. Their abstraction boundaries leave different integration work to the user, depending on the model, objective, and recovery requirements.</p>
+<p>This comparison extends <a href="agentic-rl.html">Agentic RL</a> and <a href="gpu-budget.html">GPU fleet planning</a> to concrete implementations. The focus is how scheduler, serving-engine, and queue decisions affect learning quality per unit of compute.</p>
+<h2 id="snapshots">Fix the version before comparing the frameworks</h2>
+<p>The comparison uses the following snapshots, inspected on <strong>30 November 2026</strong>. Pinning the version matters because the async paths are changing:</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Repository</th>
+<th>Pinned commit</th>
+<th>Commit time, UTC</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>THUDM/slime</td>
+<td><a href="https://github.com/THUDM/slime/tree/e3b669fd1919b12e9c30749cbb11becfd6a271ce">e3b669fd1919</a></td>
+<td>27 November 2026, 08:04</td>
+</tr>
+<tr>
+<td>verl-project/verl</td>
+<td><a href="https://github.com/verl-project/verl/tree/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0">90b3f11fd7bf</a></td>
+<td>30 November 2026, 04:53</td>
+</tr>
+</tbody>
+</table></div>
+<p>The code links point to those commits. Their timestamps identify the inspected versions, rather than the original publication dates of the documents. The comparison combines code analysis, published results, and a small arithmetic model; it does not include a new hardware benchmark of the two frameworks.</p>
+<p>For verl, the HybridFlow paper explains the original hybrid programming and resource-management argument. The current entry point selects a V1 trainer and <code>AgentLoopManagerTQ</code>; the old paper does not establish the behavior of every current async path. <sup class="citation" id="cite-hybridflow-1"><a href="#ref-hybridflow" aria-label="Reference 1: HybridFlow: A Flexible and Efficient RLHF Framework">[1]</a></sup> <sup class="citation" id="cite-verl-trainer-dispatch-1"><a href="#ref-verl-trainer-dispatch" aria-label="Reference 2: verl — current PPO entry point">[2]</a></sup></p>
+<h2 id="architecture">Backends, data exchange, and agent interfaces</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Boundary</th>
+<th>slime, in the inspected path</th>
+<th>verl, in the inspected path</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Learner</td>
+<td>Megatron, with direct access to its model and parallelism configuration</td>
+<td>Engine Workers wrapping a common engine interface; several training backends</td>
+</tr>
+<tr>
+<td>Generation</td>
+<td>SGLang engines and routing</td>
+<td>vLLM or SGLang through rollout/server interfaces</td>
+</tr>
+<tr>
+<td>Data exchange</td>
+<td>Ray object-store path, or straw queues and stored payload references</td>
+<td>V1 controller, TransferQueue, replay-buffer policy, and AgentLoop</td>
+</tr>
+<tr>
+<td>Agent customization</td>
+<td>Per-execution generation/reward hooks; a whole-rollout hook for orchestration changes</td>
+<td>AgentLoop implementation and output contract; model-engine and scheduler configuration</td>
+</tr>
+<tr>
+<td>First integration question</td>
+<td>Does the exact model work through Megatron, SGLang, and the weight conversion path?</td>
+<td>Does the exact engine × model × rollout × scheduler combination work?</td>
+</tr>
+</tbody>
+</table></div>
+<p>slime's README and system guide organize the core around training, rollout, and a Data Buffer. Direct Megatron arguments and <code>--sglang-*</code> forwarding make the underlying stack visible. Moving payloads through straw changes transport and persistence; it does not remove the training/serving interface. <sup class="citation" id="cite-slime-readme-1"><a href="#ref-slime-readme" aria-label="Reference 3: slime — repository overview">[3]</a></sup> <sup class="citation" id="cite-slime-system-guide-1"><a href="#ref-slime-system-guide" aria-label="Reference 4: slime — RL systems guide">[4]</a></sup></p>
+<p>verl's current Engine Workers guide puts <code>TrainingWorker</code> over <code>BaseEngine</code>/<code>EngineRegistry</code>, with FSDP/FSDP2, Megatron, Automodel, TorchTitan, and VeOmni entry points. The hybrid worker composes actor, rollout, and optional reference roles. This interface makes backend changes easier, but not every combination of architecture, precision, weight transport, and async mode has necessarily been tested. <sup class="citation" id="cite-verl-readme-1"><a href="#ref-verl-readme" aria-label="Reference 5: verl — repository overview">[5]</a></sup> <sup class="citation" id="cite-verl-engine-workers-1"><a href="#ref-verl-engine-workers" aria-label="Reference 6: verl — Engine Workers">[6]</a></sup></p>
+<p>One instructive slime detail connects directly to <a href="sparse-attention-cost.html">attention cost</a>: its Qwen3-Next GDN adapter replaces layer specifications <strong>inside Megatron</strong>. The guide says the custom GDN parameters and gathered computation are replicated across TP/CP ranks. A launch accepting TP does not imply that these layers receive native TP memory or compute savings. “Architectures beyond Megatron” describes model adaptation, not a replacement training backend. Likewise, upstream slime's reference to the separate vLLM-based <strong>vime</strong> project does not establish upstream vLLM support. <sup class="citation" id="cite-slime-layer-adapters-1"><a href="#ref-slime-layer-adapters" aria-label="Reference 7: slime — architecture adaptation inside Megatron">[7]</a></sup></p>
+<h2 id="scheduling">“Async” refers to several independent decisions</h2>
+<p>The resource schedule depends on four separate decisions often grouped under “async”:</p>
+<ol>
+<li><strong>Placement:</strong> do learner and rollout use the same GPUs or separate pools?</li>
+<li><strong>Admission and consumption:</strong> are many generation requests concurrent, and can the learner consume completed groups while generation continues?</li>
+<li><strong>Continuation:</strong> can unfinished trajectories retain their prefixes and resume after a boundary or weight update?</li>
+<li><strong>State ownership:</strong> does unfinished work live in a process, an object store, or a recoverable queue?</li>
+</ol>
+<p>A synchronous trainer can issue asynchronous HTTP requests. A separate rollout pool can still wait at a batch barrier. Partial rollout can help a synchronous loop avoid discarding a slow prefix. None of these choices alone proves training and generation overlap.</p>
+<p>slime's <code>train.py</code> looks sequential: consume a batch, train, checkpoint when due, update weights. Its fully async rollout hook starts a background producer that survives those calls. The default object-store route uses a manager-local worker; the straw route selects distributed producers. Those CPU generation actors submit to GPU engines—they are not extra model replicas. The collector drains the required number of complete groups, retains surplus work, and applies backpressure. Aborted/pending members are retried while completed siblings can be retained. Weight publication still coordinates admission. The inspected fully async hook explicitly rejects <code>evaluation=True</code>, so evaluation needs a separate supported path. <sup class="citation" id="cite-slime-driver-1"><a href="#ref-slime-driver" aria-label="Reference 8: slime — training driver">[8]</a></sup> <sup class="citation" id="cite-slime-scheduling-1"><a href="#ref-slime-scheduling" aria-label="Reference 9: slime — synchronous, partial, and fully async rollout">[9]</a></sup> <sup class="citation" id="cite-slime-async-implementation-1"><a href="#ref-slime-async-implementation" aria-label="Reference 10: slime — fully async rollout implementation">[10]</a></sup></p>
+<p>verl V1 names three modes. <code>sync</code> provides the baseline. <code>colocate_async</code> uses the shared pool with warmup and partial generation; it does not mean two full workloads simultaneously own all the same GPU memory. <code>separate_async</code> uses standalone rollout GPUs. In the current implementation, trainer GPUs host <strong>no rollout engine by default</strong>; <code>hybrid_rollout.enable_switch=True</code> adds the ability to lend them to generation during suitable idle intervals. <code>hybrid_engine=False</code> disables that switching, and the inspected switching path rejects rollout prefill/decode disaggregation. <sup class="citation" id="cite-verl-v1-async-1"><a href="#ref-verl-v1-async" aria-label="Reference 11: verl — V1 async trainer modes and benchmarks">[11]</a></sup> <sup class="citation" id="cite-verl-separate-trainer-1"><a href="#ref-verl-separate-trainer" aria-label="Reference 12: verl — separate-async trainer implementation">[12]</a></sup></p>
+<p>These mechanisms need separate tuning. Producers can overlap tool waits, subject to serving capacity; prefetch can reduce the effect of long tails, at the cost of increased policy age; persistence simplifies recovery while adding serialization and I/O. Increasing queue length requires checking both throughput and training-data staleness.</p>
+<h2 id="trajectory-contract">Trajectory fields, loss masks, and sample reduction</h2>
+<p>For agent RL, retain at least the sampled token IDs, model-action mask, behavior log-probabilities, reward provenance, group identity, execution identity, and policy-version information. Also retain multimodal preprocessing and tool/environment state needed by the intended continuation contract.</p>
+<p>slime's <code>Sample</code> distinguishes <code>group_index</code>, <code>index</code>, and <code>rollout_id</code>. An execution split by compaction or subagents can yield several training segments. Giving siblings the same <code>rollout_id</code> lets the reducer average within the execution instead of treating every segment as a new independent rollout. The schema also carries masks, rollout log-probabilities, and weight versions. <sup class="citation" id="cite-slime-sample-contract-1"><a href="#ref-slime-sample-contract" aria-label="Reference 13: slime — Sample schema and rollout identity">[13]</a></sup></p>
+<p>The segment reducer determines sample weighting. Suppose one execution splits into four segments and another remains one. Averaging all five losses equally gives the first execution four times the representation. This weighting needs to be part of the intended loss definition; otherwise serialization changes the objective.</p>
+<p>slime's agent guide recommends starting with a per-execution generation hook and using the whole-rollout hook when scheduling itself must change. Tool results, observations, and template text need appropriate loss masking; decoding and re-tokenizing the final conversation can break the alignment with the actions actually sampled. <sup class="citation" id="cite-slime-agent-contract-1"><a href="#ref-slime-agent-contract" aria-label="Reference 14: slime — agent rollout integration">[14]</a></sup></p>
+<p>The current verl <code>AgentLoopOutput</code> similarly carries <code>prompt_ids</code>, <code>response_ids</code>, <code>response_mask</code>, and optional <code>response_logprobs</code>. Its <code>as_dict</code> maps the latter into <code>rollout_log_probs</code>. The inspected base <code>run</code> contract returns one <code>AgentLoopOutput</code>; continuous-token merge helpers align masks and log-probabilities as turns are added. “Continuous Token” here is a token-boundary construction mechanism, not continuous-vector latent reasoning. A custom fan-out or compaction pipeline must explicitly check how it becomes grouped learner data; an older overview's discussion of future multi-output support is not a reliable current compatibility verdict. <sup class="citation" id="cite-verl-agent-contract-1"><a href="#ref-verl-agent-contract" aria-label="Reference 15: verl — AgentLoop output and token alignment">[15]</a></sup></p>
+<p>Masking a tool observation removes its direct policy-gradient contribution. The observation still affects subsequent model actions. Similarly, masking an old partial-rollout prefix does not make the rest of the trajectory fully on-policy: later actions still condition on that prefix.</p>
+<h2 id="policy-mismatch">There are three policies before there is a correction ratio</h2>
+<p>At a sampled history, distinguish:</p>
+<ul>
+<li><strong>q:</strong> the behavior distribution that actually produced the action, including the relevant serving/sampling semantics;</li>
+<li><strong>p₀:</strong> the frozen learner-side policy chosen as the proximal anchor;</li>
+<li><strong>pθ:</strong> the policy being optimized now.</li>
+</ul>
+<p>Ignoring clipping and treating these as probabilities of the same token at the same history:</p>
+<div class="math-block">r_t=\frac{p_\theta(y_t\mid h_t)}{p_0(y_t\mid h_t)},\qquad
+\rho_t=\frac{p_0(y_t\mid h_t)}{q_t(y_t\mid h_t)},\qquad
+r_t\rho_t=\frac{p_\theta(y_t\mid h_t)}{q_t(y_t\mid h_t)}.</div>
+
+<p>The first ratio controls the learner update relative to its anchor; the second addresses behavior mismatch. <strong>Same-version train/serve numerical differences and old-version sampling are different sources of mismatch.</strong> MoE routing replay can reproduce selected expert IDs without reproducing every floating-point operation. The KL reference model, when present, is another role and must not be confused with the proximal anchor. <sup class="citation" id="cite-slime-policy-mismatch-1"><a href="#ref-slime-policy-mismatch" aria-label="Reference 16: slime — policy mismatch and correction">[16]</a></sup> <sup class="citation" id="cite-verl-rollout-correction-1"><a href="#ref-verl-rollout-correction" aria-label="Reference 17: verl — rollout correction and bypass modes">[17]</a></sup></p>
+<p>This algebra has conditions. A server may expose log-probabilities before temperature or top-p processing; those are not automatically the actual sampling probabilities. Top-p can remove support. Verify the engine's contract and what the chosen objective assumes. Tokenwise ratios evaluated on observed prefixes do not, by themselves, correct the distribution of entire prefixes. Clipping and rejection introduce further bias/variance tradeoffs.</p>
+<p>The exact implementation also matters. In the inspected slime loss helpers, vanilla TIS clamps the correction weight. IcePop instead makes the weight zero outside its interval and retains the ratio inside. Both return the original masks in these helpers; zeroing a contribution is not necessarily removing it from the loss denominator. Custom rejection hooks can alter masks, and the surrounding reducer has explicit normalization handling. A similarly named clipping threshold can therefore produce a different estimator. <sup class="citation" id="cite-slime-policy-loss-1"><a href="#ref-slime-policy-loss" aria-label="Reference 18: slime — policy-loss and mismatch helpers">[18]</a></sup> <sup class="citation" id="cite-slime-importance-weights-1"><a href="#ref-slime-importance-weights" aria-label="Reference 19: slime — importance-weight operators">[19]</a></sup></p>
+<p>A saved batch allows direct checks of token IDs, action masks, log-probability deltas, ratio tails, clipping/rejection fractions, and the loss denominator. These expose estimator changes that may not be apparent from an aggregate reward curve.</p>
+<h2 id="old-policy-cost">Old-policy snapshot and restore costs</h2>
+<p>verl's decoupled path recomputes learner-side old log-probabilities. Its bypass path directly uses recorded rollout log-probabilities as <code>old_log_probs</code>. Bypass saves the extra forward pass, but changes the anchor to the behavior policy; it is not an identical objective with a redundant operation removed. <sup class="citation" id="cite-verl-trainer-base-1"><a href="#ref-verl-trainer-base" aria-label="Reference 20: verl — V1 old-logprob and checkpoint lifecycle">[20]</a></sup></p>
+<p>The separate-async implementation makes the storage cost unusually concrete. For <strong>N = <code>parameter_sync_step</code> &gt; 1</strong>, the first mini-batch saves p₀ to CPU. Each later mini-batch saves the current learner weights, restores p₀, computes old log-probabilities, then restores the current weights. For N = 4, the controller issues <strong>four image-save calls and six restore calls per publication cycle</strong>. These are API-level counts, not measured copy times; tensor layout and backend implementation determine the actual traffic. N = 1 explicitly skips the unused snapshot, and bypass avoids this snapshot path. <sup class="citation" id="cite-verl-separate-trainer-2"><a href="#ref-verl-separate-trainer" aria-label="Reference 12: verl — separate-async trainer implementation">[12]</a></sup></p>
+<p>The enforced batch relation in this mode is:</p>
+<div class="math-block">\texttt{train\_batch\_size}
+=\texttt{parameter\_sync\_step}\times\texttt{ppo\_mini\_batch\_size}.</div>
+
+<p>Increasing the sync interval N amortizes publication costs, but also changes lag, the batch-size relation, and the number of old-policy restores. Once the CPU link or host memory dominates, extra GPU compute has little to do. Choosing N requires separate timings for old-logprob forward, snapshot/restore, actor update, and publication.</p>
+<h2 id="staleness">Policy-lag control is also a data-selection policy</h2>
+<p>Partial continuation can combine actions from several policy versions. With a boundary after token k:</p>
+<div class="math-block">q(y\mid x)=\prod_{t\le k}q_{v_0}(y_t\mid h_t)
+\prod_{t&gt;k}q_{v_1}(y_t\mid h_t).</div>
+
+<p>The original per-action probabilities remain relevant. Re-labeling the whole response with its final version loses provenance. Rebuilding KV for a saved prefix also has a cost; retaining prefix tokens does not imply retaining valid KV under changed weights. <sup class="citation" id="cite-slime-scheduling-2"><a href="#ref-slime-scheduling" aria-label="Reference 9: slime — synchronous, partial, and fully async rollout">[9]</a></sup> <sup class="citation" id="cite-verl-v1-async-2"><a href="#ref-verl-v1-async" aria-label="Reference 11: verl — V1 async trainer modes and benchmarks">[11]</a></sup></p>
+<p>A subtle verl implementation detail: the async replay buffer records the prompt tag's <code>global_steps</code>. Its <code>drop</code> gate checks <strong>current step − prompt step + 1 &gt; threshold</strong> for terminal groups. Its <code>wait</code> gate blocks consumption when an in-flight prompt reaches the threshold. This prompt-step age is not interchangeable with diagnostics about the newest/oldest token weight versions within a trajectory, nor with elapsed seconds. <code>null</code> disables this version-control gate. <sup class="citation" id="cite-verl-replay-buffer-1"><a href="#ref-verl-replay-buffer" aria-label="Reference 21: verl — replay-buffer group selection and staleness">[21]</a></sup></p>
+<p>Stale, dynamically filtered, and failed groups are combined for eviction; async refill replaces the number of removed groups. This preserves the requested count, not necessarily the task distribution. As an analytical consequence,</p>
+<div class="math-block">P(x\mid\mathrm{retained})\propto P(x)\,P(\mathrm{retained}\mid x).</div>
+
+<p>One possible selection bias is toward easier coding tasks when difficult tasks call slower tools and expire more often. Balanced prompt categories would not rule this out: reward and length filters can change the trajectory distribution within a category. Group-aware collection preserves the comparison unit, but the retention policy still selects the training population.</p>
+<p>Log admission, completion, filtering, and consumption by task type, length, tool latency, and reward. Compare the retained population with the offered workload. <code>wait</code> trades fewer age-based drops for learner stalls; <code>drop</code> spends generated work and can change coverage. Neither is a universal default for every agent environment.</p>
+<h2 id="fixed-fleet">Compare the same fleet before claiming overlap savings</h2>
+<p>With fixed phase allocations, an ideal pipeline changes a serial R + T into a steady-state max(R, T). But a colocated baseline may let <strong>both phases use the entire fleet</strong>, while the pipeline gives each phase only a fraction. Its R and T must be remeasured.</p>
+<p>The following small model compares overlap at a fixed GPU count. Let G GPUs take R₀ seconds for rollout and T₀ seconds for learning, per retained batch. Allocate g to rollout and G − g to learning, with scaling exponent β and an additional discarded-group fraction d in split mode:</p>
+<div class="math-block">R(g)=\frac{R_0(G/g)^\beta}{1-d},\qquad
+T(G-g)=T_0\left(\frac{G}{G-g}\right)^\beta.</div>
+
+<p>Then, under deliberately simplified additive overheads,</p>
+<div class="math-block">C_{\mathrm{colocate}}=R_0+T_0+H_c,\qquad
+C_{\mathrm{split}}=\max(R(g),T(G-g))+H_s.</div>
+
+<p>The first split batch takes R + T + Hs in this model; the max describes subsequent pipeline cadence. It assumes enough buffering and tolerable lag. It omits topology changes, replica minimums, reward bottlenecks, memory feasibility, and correlation between discard probability and generation cost. Actual measurements must replace the scaling curves.</p>
+<section class="experiment" data-demo="rl-fleet" aria-labelledby="rl-fleet-title">
+<span class="evidence-label">Same fleet, different phase times</span>
+<h3 id="rl-fleet-title">Overlap must repay the cost of splitting 64 GPUs.</h3>
+<p class="experiment-intro">Assume rollout takes 120 s and learning takes 60 s when each uses all 64 GPUs. Allocate eight-GPU groups; keep the retained learner batch fixed. These are hypothetical inputs.</p>
+<div class="demo-presets" role="group" aria-label="Illustrative scheduling scenarios"><button type="button" data-rl-preset="base">Default / linear scaling</button><button type="button" data-rl-preset="sublinear">Sublinear scaling</button><button type="button" data-rl-preset="discard">25% extra discarded groups</button></div>
+<div class="experiment-controls">
+<label><span>Rollout GPUs<output data-value="rolloutGpus">40 / 64</output></span><input name="rolloutGpus" aria-label="GPUs assigned to rollout" type="range" min="8" max="56" step="8" value="40"></label>
+<label><span>Scaling exponent β<output data-value="beta">1.00</output></span><input name="beta" aria-label="Scaling exponent for both phases" type="range" min="0.4" max="1" step="0.05" value="1"></label>
+<label><span>Extra group discard in split mode<output data-value="discardPct">0%</output></span><input name="discardPct" aria-label="Extra percentage of groups discarded in split mode" type="range" min="0" max="50" step="5" value="0"></label>
+<label><span>Colocated overhead / batch<output data-value="colocateOverhead">12 s</output></span><input name="colocateOverhead" aria-label="Colocated overhead per batch in seconds" type="range" min="0" max="60" step="1" value="12"></label>
+<label><span>Split overhead / batch<output data-value="splitOverhead">8 s</output></span><input name="splitOverhead" aria-label="Split overhead per batch in seconds" type="range" min="0" max="60" step="1" value="8"></label>
+</div>
+<p class="rl-allocation" data-result="allocation">40 rollout GPUs · 24 learner GPUs</p>
+<div class="rl-fleet-bar" aria-hidden="true"><i data-rl-bar="rollout" style="width:62.5%"></i><i data-rl-bar="learner" style="width:37.5%"></i></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="colocate">192 s</strong><span>Full-fleet serial cycle</span></div><div><strong data-result="split">200 s</strong><span>Split steady-state cycle</span></div><div><strong class="is-negative" data-result="speed">0.96×</strong><span>Serial time / split time; below 1 means slower</span></div></div>
+<p class="experiment-explanation" data-result="detail">Split phases: rollout 192 s, learner 160 s. First batch: 360 s. Later cadence: 200 s.</p>
+<p class="experiment-explanation" data-result="best">Fastest of the seven allowed splits in this model: 40 rollout / 24 learner, 200 s per retained batch.</p>
+<p class="experiment-footnote">β = 1 means ideal linear scaling; smaller β means adding GPUs has diminishing returns. Discarded groups have the same mean generation cost as retained groups in this model. Overheads are non-overlapping per-batch costs. Enough buffering and acceptable policy lag are assumed. No model-fit, topology, tool-tail, or quality guarantee.</p>
+</section>
+
+<p>With 64 GPUs, R₀ = 120 s, T₀ = 60 s, β = 1, and no overhead or rejection, the continuous optimal split is <strong>42⅔ rollout GPUs and 21⅓ learner GPUs</strong>. Both phases then take 180 s—the same as full-fleet serial execution. Under this linear scaling assumption, overlap does not increase the total compute capacity of a fixed fleet. With eight-GPU allocation groups, 40/24 gives a 192 s bottleneck even before overhead.</p>
+<p>Real async gains can still be substantial. Smaller pools may scale more efficiently; a persistent producer can hide variable tool latency and reduce batch-tail waste; partial generation can preserve work; sharing can incur expensive offload/reload. Conversely, split pools duplicate resident model state and can reduce batch capacity. The case for async comes from the measured inefficiencies it removes, after accounting for its own costs.</p>
+<h2 id="allocation">Allocate rollout GPUs by usable groups, then check learning quality</h2>
+<p>For an initial split estimate, measure <strong>retained complete groups per second</strong> on rollout and consumed groups per second on the learner. Balance these rates at the intended lag budget. Raw tokens/s can increase because responses become longer, even when useful training progress slows.</p>
+<p>If one retained batch needs B groups, rollout capacity is uR groups/s, and learner time is T, the simplest bottleneck check is B/uR versus T. The retained rate must include tool failures, reward execution, dynamic filtering, and age-based rejection. Group size and slow siblings matter: eight independently fast sample slots do not guarantee one fast group of eight.</p>
+<p>Start with placement that fits actor/optimizer/activation state, rollout weights/KV, and any critic, reference, or learned reward model. In verl's checked separate-async path, a learned reward model requires its own resource pool; non-network weight transports such as <code>naive</code> and <code>vllm_ipc</code> are rejected for this mode. “The sum of GPU counts fits” is not a topology or memory proof. <sup class="citation" id="cite-verl-separate-trainer-3"><a href="#ref-verl-separate-trainer" aria-label="Reference 12: verl — separate-async trainer implementation">[12]</a></sup></p>
+<p>Then sweep valid parallelism groups at constant <strong>total allocated GPUs</strong>. Include idle GPUs in GPU-hours. Inspect queue depth and policy age as well as rate balance. An always-full queue can be evidence of excessive production and stale experience, rather than a healthy pipeline.</p>
+<p>Dynamic borrowing is attractive when imbalance changes over time. verl's switcher tries to lend idle learner GPUs to rollout when the expected waiting time justifies the transition. Evaluate its weight load, request abort, cache reset, and switch-back overhead against the amount of useful rollout work recovered. Better balance should precede more elaborate switching. <sup class="citation" id="cite-verl-v1-async-3"><a href="#ref-verl-v1-async" aria-label="Reference 11: verl — V1 async trainer modes and benchmarks">[11]</a></sup></p>
+<h2 id="weight-publication">Publishing weights is a consistency protocol</h2>
+<p>A learner's optimizer step and a serving engine's visible model version are different events. Between them lie tensor conversion, sharding redistribution, transfer, loading, and coordination with in-flight generation.</p>
+<p>slime's distributed updater increments a weight version, pauses engines, optionally flushes caches, sends weights, performs applicable quantization processing, and resumes generation with barriers. The pause mode differs when flushing versus retaining state. Cache retention is a configured tradeoff; one should not silently assume every continuation sees KV recomputed with fresh weights. Behavior provenance can depend on cache history as well as a version label. <sup class="citation" id="cite-slime-weight-publication-1"><a href="#ref-slime-weight-publication" aria-label="Reference 22: slime — distributed weight publication">[22]</a></sup></p>
+<p>The optional delta-weight path is also more specific than “send fewer bytes.” Its guide describes a disk-based path with shared storage, host-local checkpoints, and a patched <code>/pull_weights</code> endpoint. A full checkpoint seeds the chain, including after recovery; ordered deltas reconstruct and verify the target before reload. XOR patches need the correct base and exactly-once application. Overwrite patches are idempotent at the patch-operation level, but the enclosing version protocol still matters. <sup class="citation" id="cite-slime-delta-weights-1"><a href="#ref-slime-delta-weights" aria-label="Reference 23: slime — delta-weight synchronization">[23]</a></sup></p>
+<p>The useful comparison is:</p>
+<div class="math-block">T_{\mathrm{full\ transfer}}\quad\text{versus}\quad
+T_{\mathrm{snapshot+diff+encode}}+T_{\mathrm{delta\ transfer}}
++T_{\mathrm{decode+reconstruct+verify}}.</div>
+
+<p>Include the reload and synchronization costs required by each path. Sending only changed bytes can help on a slow link, but may not shorten the critical path when CPU processing or reload dominates. Fewer transmitted bytes do not establish a shorter publication pause.</p>
+<h2 id="recovery">Recovery needs a durable training boundary</h2>
+<p>Finishing an optimizer step in memory is not the same as committing model, optimizer, data cursor, and replay state together.</p>
+<p>slime's recovery guide distinguishes replacing training workers while retaining serving actors from losing the Ray cluster. Retained-serving recovery requires the Ray cluster to survive; it does not automatically resubmit a failed trainer job. Durable rollout data or debug dumps support replay, and topology changes can alter RNG behavior. <sup class="citation" id="cite-slime-recovery-guide-1"><a href="#ref-slime-recovery-guide" aria-label="Reference 24: slime — fault tolerance and retained-serving recovery">[24]</a></sup></p>
+<p>The straw checkpoint path waits for model writes and rollout state, then publishes an immutable joint commit marker. The recovery manager retains raw/converted batches until a durable checkpoint permits their release. Training completed after the last committed boundary may need to run again. Queue capacity released at runtime does not prove that replay data can be discarded safely. <sup class="citation" id="cite-slime-joint-checkpoint-1"><a href="#ref-slime-joint-checkpoint" aria-label="Reference 25: slime — joint model and rollout checkpoint">[25]</a></sup> <sup class="citation" id="cite-slime-training-recovery-1"><a href="#ref-slime-training-recovery" aria-label="Reference 26: slime — retained replay batches and checkpoint commitment">[26]</a></sup></p>
+<p>verl V1, when its installed TransferQueue supports checkpointing, saves queue state alongside model and dataloader state. The restore path retains finished groups and reissues pending/running prompts from their saved inputs, clearing those prompts' old trajectories. That is different from continuing every interrupted external environment at the exact previous instruction. <sup class="citation" id="cite-verl-trainer-base-2"><a href="#ref-verl-trainer-base" aria-label="Reference 20: verl — V1 old-logprob and checkpoint lifecycle">[20]</a></sup></p>
+<p>Recovery is where the agent environment becomes hard to abstract away. Saved token text cannot undo a tool's side effect or reconstruct an arbitrary sandbox. Recovery needs a retry identity, an environment reset or snapshot policy, and a definition of which tool requests can be repeated safely. The ability to resume a live partial rollout says little about these process-death cases.</p>
+<h2 id="reported-results">verl’s reported timings and comparison conditions</h2>
+<p>The V1 async guide publishes two sets of <strong>project-reported results</strong>. Its first comparison uses the same four-node budget for 150 steps, Qwen3.5-35B-A3B, Megatron TP2/PP2/CP2/EP4, vLLM TP4, DAPO-Math-17k, 2,048 prompt and 32,768 response limits, batch 64, mini-batch 16, sync interval 4, and <strong>decoupled PPO enabled</strong>. <sup class="citation" id="cite-verl-v1-async-4"><a href="#ref-verl-v1-async" aria-label="Reference 11: verl — V1 async trainer modes and benchmarks">[11]</a></sup></p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Resources in the reported experiment</th>
+<th>150-step time</th>
+<th>Aggregate tokens/s</th>
+<th>Mean response length</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>sync</td>
+<td>4 hybrid nodes</td>
+<td>22.79 h</td>
+<td>12,053</td>
+<td>12,720</td>
+</tr>
+<tr>
+<td>colocate_async</td>
+<td>4 hybrid nodes</td>
+<td>14.72 h</td>
+<td>18,852</td>
+<td>12,854</td>
+</tr>
+<tr>
+<td>separate_async</td>
+<td>2 hybrid + 2 standalone nodes</td>
+<td>14.10 h</td>
+<td>18,829</td>
+<td>12,288</td>
+</tr>
+</tbody>
+</table></div>
+<p>The table supports a substantial improvement for those runs. Response lengths differ, and equal steps do not imply equal generated tokens or equal held-out quality. The text accompanying this first experiment does not identify a GPU model/count; importing H100 hardware from the next experiment would invent a condition.</p>
+<p>The second experiment explicitly uses <strong>3 × 8 H100</strong>, with two trainer/hybrid nodes and one standalone rollout node, EP8, <strong>decoupled PPO disabled</strong>, and the first 100 steps. Switching reduces reported time from <strong>13.15 h to 11.79 h</strong>; mean rewards are <strong>0.7755 and 0.7762</strong>, respectively. That is a different experiment, not an additional multiplicative speedup to apply to the first table.</p>
+<p>Neither table compares slime with verl. They also do not replace repeated runs, time-to-held-out-target measurements, or a failure-recovery test. Validation timing in this scheduler shares rollout capacity with unfinished training trajectories, so it includes contention rather than isolated evaluation generation.</p>
+<h2 id="selection">Choosing for the existing stack and integration cost</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Situation</th>
+<th>A reasonable starting point</th>
+<th>What could reverse the choice</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Existing Megatron + SGLang stack; substantial custom rollout logic</td>
+<td>Prototype the complete path in slime</td>
+<td>Model conversion, adapter replication, or the required continuation/recovery path becomes expensive</td>
+</tr>
+<tr>
+<td>Need to compare training backends or retain a vLLM serving investment</td>
+<td>Prototype the exact combination in verl</td>
+<td>The desired engine/model/async combination lacks a verified export, memory, or recovery path</td>
+</tr>
+<tr>
+<td>Tight memory budget, short and predictable rollouts</td>
+<td>Establish a colocated synchronous baseline in either system</td>
+<td>Offload/switch costs or long tails dominate, making partial or separate scheduling worthwhile</td>
+</tr>
+<tr>
+<td>Tool-heavy tasks with variable latency</td>
+<td>Evaluate persistent producers, grouping, partial continuation, and then overlap</td>
+<td>Stale filtering changes coverage; tool retries and environment resets cost more than the saved GPU time</td>
+</tr>
+<tr>
+<td>Long expensive runs with meaningful failure probability</td>
+<td>Inspect durable queue/model boundaries before tuning peak throughput</td>
+<td>Recovery replays too much work or cannot reproduce the environment contract</td>
+</tr>
+</tbody>
+</table></div>
+<p>A useful first step is to run one batch and list the remaining integration work. A common interface helps when backends need to change; direct integration can be easier to maintain for a team familiar with Megatron–SGLang. Estimate the changes needed for model export, trajectory reduction, and recovery separately, since these often determine the actual integration cost.</p>
+<h2 id="experiment">Designing the comparison</h2>
+<ol>
+<li><strong>Pin the executable stack.</strong> Record both repository commits, engine and Megatron versions, model/tokenizer revision, precision, topology, objective, group size, sampling parameters, tools, and reward implementation. Keep a reproducible launch configuration for each supported combination.</li>
+<li><strong>Validate one saved batch.</strong> Inspect original action IDs, masks, version provenance, log-probability semantics, segment/group reduction, and reference-policy roles. Compare train/serve distributions with weights held fixed before attributing every discrepancy to policy lag.</li>
+<li><strong>Establish a learning baseline.</strong> Use the same starting checkpoint, prompt distribution, data order/seeds where feasible, and held-out verifier. Run synchronous training first. Separate an intended algorithm change from an intended scheduler change.</li>
+<li><strong>Sweep the same total fleet.</strong> Measure full-pool phase times, then valid rollout/learner splits, partial rollout, and optional borrowing. Keep batch semantics explicit when changing the sync interval. Include host transfers, reward workers, publication, checkpointing, warmup, and validation.</li>
+<li><strong>Audit the accepted data.</strong> Record offered/completed/retained groups, model-action tokens, retries, discarded compute, task coverage, queue age, per-token version spans, ratio tails, and correction-weight effective sample size. The last is a weight-degeneracy diagnostic, not a count of independent successful tasks.</li>
+<li><strong>Measure learning and failure cost.</strong> Plot held-out quality against wall time and allocated GPU-hours over multiple seeds. Interrupt a producer, learner, and queue owner in a controlled environment; check the restored cursor, retained groups, committed optimizer state, and repeated tool effects.</li>
+</ol>
+<p>The end-to-end comparison is held-out quality against total GPU-hours, including recovery. Export memory, trajectory reduction, retention of difficult tasks, and checkpoint replay costs can each affect that curve. Tracing a batch through these stages helps attribute a difference to the framework component that produced it.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-hybridflow"><a class="ref-title" href="https://arxiv.org/html/2409.19256v2">HybridFlow: A Flexible and Efficient RLHF Framework</a> · 2024 <a class="ref-back" href="#cite-hybridflow-1" aria-label="Back to citation 1.1">↩</a></li><li id="ref-verl-trainer-dispatch"><a class="ref-title" href="https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/verl/trainer/main_ppo.py">verl — current PPO entry point</a> · 2026 (snapshot) <a class="ref-back" href="#cite-verl-trainer-dispatch-1" aria-label="Back to citation 2.1">↩</a></li><li id="ref-slime-readme"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/README.md">slime — repository overview</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-readme-1" aria-label="Back to citation 3.1">↩</a></li><li id="ref-slime-system-guide"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/rl-systems.md">slime — RL systems guide</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-system-guide-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-verl-readme"><a class="ref-title" href="https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/README.md">verl — repository overview</a> · 2026 (snapshot) <a class="ref-back" href="#cite-verl-readme-1" aria-label="Back to citation 5.1">↩</a></li><li id="ref-verl-engine-workers"><a class="ref-title" href="https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/docs/workers/engine_workers.rst">verl — Engine Workers</a> · 2026 (snapshot) <a class="ref-back" href="#cite-verl-engine-workers-1" aria-label="Back to citation 6.1">↩</a></li><li id="ref-slime-layer-adapters"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/arch-support-beyond-megatron.md">slime — architecture adaptation inside Megatron</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-layer-adapters-1" aria-label="Back to citation 7.1">↩</a></li><li id="ref-slime-driver"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/train.py">slime — training driver</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-driver-1" aria-label="Back to citation 8.1">↩</a></li><li id="ref-slime-scheduling"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/rollout-scheduling.md">slime — synchronous, partial, and fully async rollout</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-scheduling-1" aria-label="Back to citation 9.1">↩1</a> <a class="ref-back" href="#cite-slime-scheduling-2" aria-label="Back to citation 9.2">↩2</a></li><li id="ref-slime-async-implementation"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/rollout/fully_async_rollout.py">slime — fully async rollout implementation</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-async-implementation-1" aria-label="Back to citation 10.1">↩</a></li><li id="ref-verl-v1-async"><a class="ref-title" href="https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/docs/advance/v1_async_trainer.md">verl — V1 async trainer modes and benchmarks</a> · 2026 (snapshot) <a class="ref-back" href="#cite-verl-v1-async-1" aria-label="Back to citation 11.1">↩1</a> <a class="ref-back" href="#cite-verl-v1-async-2" aria-label="Back to citation 11.2">↩2</a> <a class="ref-back" href="#cite-verl-v1-async-3" aria-label="Back to citation 11.3">↩3</a> <a class="ref-back" href="#cite-verl-v1-async-4" aria-label="Back to citation 11.4">↩4</a></li><li id="ref-verl-separate-trainer"><a class="ref-title" href="https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/verl/trainer/ppo/v1/trainer_separate_async.py">verl — separate-async trainer implementation</a> · 2026 (snapshot) <a class="ref-back" href="#cite-verl-separate-trainer-1" aria-label="Back to citation 12.1">↩1</a> <a class="ref-back" href="#cite-verl-separate-trainer-2" aria-label="Back to citation 12.2">↩2</a> <a class="ref-back" href="#cite-verl-separate-trainer-3" aria-label="Back to citation 12.3">↩3</a></li><li id="ref-slime-sample-contract"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/utils/types.py">slime — Sample schema and rollout identity</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-sample-contract-1" aria-label="Back to citation 13.1">↩</a></li><li id="ref-slime-agent-contract"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/get_started/agent.md">slime — agent rollout integration</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-agent-contract-1" aria-label="Back to citation 14.1">↩</a></li><li id="ref-verl-agent-contract"><a class="ref-title" href="https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/verl/experimental/agent_loop/agent_loop.py">verl — AgentLoop output and token alignment</a> · 2026 (snapshot) <a class="ref-back" href="#cite-verl-agent-contract-1" aria-label="Back to citation 15.1">↩</a></li><li id="ref-slime-policy-mismatch"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/policy-mismatch.md">slime — policy mismatch and correction</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-policy-mismatch-1" aria-label="Back to citation 16.1">↩</a></li><li id="ref-verl-rollout-correction"><a class="ref-title" href="https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/docs/algo/rollout_corr.md">verl — rollout correction and bypass modes</a> · 2026 (snapshot) <a class="ref-back" href="#cite-verl-rollout-correction-1" aria-label="Back to citation 17.1">↩</a></li><li id="ref-slime-policy-loss"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/backends/megatron_utils/loss.py">slime — policy-loss and mismatch helpers</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-policy-loss-1" aria-label="Back to citation 18.1">↩</a></li><li id="ref-slime-importance-weights"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/utils/ppo_utils.py">slime — importance-weight operators</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-importance-weights-1" aria-label="Back to citation 19.1">↩</a></li><li id="ref-verl-trainer-base"><a class="ref-title" href="https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/verl/trainer/ppo/v1/trainer_base.py">verl — V1 old-logprob and checkpoint lifecycle</a> · 2026 (snapshot) <a class="ref-back" href="#cite-verl-trainer-base-1" aria-label="Back to citation 20.1">↩1</a> <a class="ref-back" href="#cite-verl-trainer-base-2" aria-label="Back to citation 20.2">↩2</a></li><li id="ref-verl-replay-buffer"><a class="ref-title" href="https://github.com/verl-project/verl/blob/90b3f11fd7bf85ba4ab2ce7dbf8d7922bb145fd0/verl/trainer/ppo/v1/replay_buffer.py">verl — replay-buffer group selection and staleness</a> · 2026 (snapshot) <a class="ref-back" href="#cite-verl-replay-buffer-1" aria-label="Back to citation 21.1">↩</a></li><li id="ref-slime-weight-publication"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/backends/megatron_utils/update_weight/update_weight_from_distributed.py">slime — distributed weight publication</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-weight-publication-1" aria-label="Back to citation 22.1">↩</a></li><li id="ref-slime-delta-weights"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/delta-weight-sync.md">slime — delta-weight synchronization</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-delta-weights-1" aria-label="Back to citation 23.1">↩</a></li><li id="ref-slime-recovery-guide"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/docs/en/advanced/fault-tolerance.md">slime — fault tolerance and retained-serving recovery</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-recovery-guide-1" aria-label="Back to citation 24.1">↩</a></li><li id="ref-slime-joint-checkpoint"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/data/checkpoint.py">slime — joint model and rollout checkpoint</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-joint-checkpoint-1" aria-label="Back to citation 25.1">↩</a></li><li id="ref-slime-training-recovery"><a class="ref-title" href="https://github.com/THUDM/slime/blob/e3b669fd1919b12e9c30749cbb11becfd6a271ce/slime/ray/training_recovery.py">slime — retained replay batches and checkpoint commitment</a> · 2026 (snapshot) <a class="ref-back" href="#cite-slime-training-recovery-1" aria-label="Back to citation 26.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="gpu-budget.html"><small>Previous post</small>GPU Fleet Allocation: Serving Capacity and Trainable Model Size</a><a href="deepseek-v41-infra.html"><small>Next post</small>DeepSeek V4.1 Flash: CSA2, MoE, and Infrastructure Cost</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>

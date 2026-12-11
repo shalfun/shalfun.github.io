@@ -1,0 +1,9 @@
+<section class="experiment memory-demo" data-demo="memory" aria-labelledby="memory-title">
+<span class="evidence-label">Traceable state</span>
+<h3 id="memory-title">Remember the fact—or remember its correction?</h3>
+<p class="experiment-intro">A small budget change exposes a large memory problem. Choose a storage policy to see which fact governs the final decision.</p>
+<div class="fusion-tabs" role="group" aria-label="Memory strategies"><button type="button" aria-pressed="true" data-mode="first">First summary</button><button type="button" aria-pressed="false" data-mode="latest">Recent messages</button><button type="button" aria-pressed="false" data-mode="versioned">Versioned evidence</button></div>
+<ol class="memory-facts"><li>09:00 · User confirms: project A has a budget limit of <strong>100,000</strong>.</li><li class="fact-correction">10:30 · User corrects: project A has a budget of <strong>60,000</strong>, replacing the earlier amount.</li><li>11:00 · Tool reports: proposal B costs <strong>80,000</strong>.</li><li>11:10 · User asks: does proposal B exceed the confirmed budget?</li></ol>
+<div class="memory-output bad" role="status" aria-live="polite"><strong data-result="answer">Incorrect: within budget.</strong><p data-result="reason">The first summary kept 100,000 and lost the correction. The information was stored, but the state is stale.</p></div>
+<p class="experiment-footnote">A deterministic rule-based illustration; no model is called. Versioned memory can still be written incorrectly. Real systems need source validation, conflict handling, expiry, deletion, and access control. An explicit correction is treated as an update here, not every new message as truth.</p>
+</section>

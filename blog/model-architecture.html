@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Architectures: MoE, Attention, and Persistent State · Shalfun</title><meta name="description" content="MoE, MLA, recurrent depth, and hybrid attention move costs between weights, compute, KV cache, and communication. Parameter count hides most of those choices."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/model-architecture.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/model-architecture.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/model-architecture.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/model-architecture.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="LLM Architectures: MoE, Attention, and Persistent State"><meta property="og:description" content="MoE, MLA, recurrent depth, and hybrid attention move costs between weights, compute, KV cache, and communication. Parameter count hides most of those choices."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/model-architecture.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/model-architecture.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "LLM Architectures: MoE, Attention, and Persistent State", "description": "MoE, MLA, recurrent depth, and hybrid attention move costs between weights, compute, KV cache, and communication. Parameter count hides most of those choices.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/model-architecture.html", "image": "https://shalfun.github.io/blog/assets/covers/model-architecture.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="model-architecture.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="model-architecture.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>LLM Architectures: MoE, Attention, and Persistent State</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Architecture survey on KV sharing, mHC, and compressed attention">Topic date <time class="article-date" datetime="2026-05-16">2026.05.16</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#four-accounts">Weights, computation, KV cache, and communication</a></li>
+<li><a href="#moe">Compute and communication bottlenecks in MoE</a></li>
+<li><a href="#attention">What efficient attention saves and what it can lose</a></li>
+<li><a href="#families">Public architecture details across nine model families</a></li>
+<li><a href="#co-design">How training design affects inference</a></li>
+<li><a href="#prediction">Comparing operating points</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#four-accounts">Weights, computation, KV cache, and communication</a></li>
+<li><a href="#moe">Compute and communication bottlenecks in MoE</a></li>
+<li><a href="#attention">What efficient attention saves and what it can lose</a></li>
+<li><a href="#families">Public architecture details across nine model families</a></li>
+<li><a href="#co-design">How training design affects inference</a></li>
+<li><a href="#prediction">Comparing operating points</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/model-architecture.svg" alt="Four model resource costs: weights, computation, historical state, and communication." width="800" height="420"></figure>
+<p>Comparing dense, MoE, and hybrid models requires separating resident weights, active computation, KV state, and communication. Their relative costs depend on context length, batching, and hardware topology.</p>
+<p>These architectures often combine MoE, KV compression, sparse attention, and computation reuse. Each reduces a different cost: active parameters, cache storage, history access, or repeated work. Each can also lose information. If a sparse selector misses a crucial token, more computation in later layers may not recover it.</p>
+<p>The comparison below covers OpenAI, Anthropic, Gemini, Meta’s Muse, Kimi, DeepSeek, GLM, MiniMax, and ERNIE. The public reports are uneven: some expose modules and layouts, while others mainly establish capabilities. Those disclosure gaps limit which architectural comparisons can be made.</p>
+<h2 id="four-accounts">Weights, computation, KV cache, and communication</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Resource</th>
+<th>Main costs</th>
+<th>Common omissions</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Resident weights</td>
+<td>All weights that must be available, plus representation overhead</td>
+<td>Few active experts can still require many devices</td>
+</tr>
+<tr>
+<td>Active computation</td>
+<td>Expert MLPs, attention, routing and other operations for this token</td>
+<td>Active parameters omit some context-dependent work</td>
+</tr>
+<tr>
+<td>Persistent state</td>
+<td>KV caches, recurrent state, media embeddings and runtime buffers</td>
+<td>A long window is multiplied by concurrency</td>
+</tr>
+<tr>
+<td>Communication</td>
+<td>Moving activations, expert dispatch, reductions and cache transfers</td>
+<td>Fewer FLOPs can expose a network bottleneck</td>
+</tr>
+</tbody>
+</table></div>
+<p>For a toy comparison, store a 200B-total/20B-active MoE and a 70B dense model in two-byte weights. Their raw weight storage is about 400 GB versus 140 GB. Their parameter-multiply work per token is roughly proportional to 20B versus 70B before attention and other overhead. The first comparison favors the dense model; the second favors the MoE. Neither is a complete latency prediction.</p>
+<section class="experiment" data-demo="architecture" aria-labelledby="architecture-title">
+<span class="evidence-label">Storage estimate</span>
+<h3 id="architecture-title">Few active parameters do not mean few resident weights.</h3>
+<p class="experiment-intro">Illustrative MoE: 200B total, 20B active, two-byte weights, and 32 concurrent requests with 2 GB of KV state each. Change the active count and watch what stays in memory.</p>
+<div class="experiment-controls">
+<label><span>Total parameters <output data-value="total">200B</output></span><input aria-label="Total parameters in billions" name="total" type="range" min="100" max="1000" step="50" value="200"></label>
+<label><span>Active parameters <output data-value="active">20B</output></span><input aria-label="Active parameters in billions" name="active" type="range" min="1" max="100" value="20"></label>
+<label><span>Bytes per weight <output data-value="bytes">2</output></span><input aria-label="Bytes per weight" name="bytes" type="range" min="1" max="4" value="2"></label>
+<label><span>Concurrent requests <output data-value="requests">32</output></span><input aria-label="Concurrent requests" name="requests" type="range" min="1" max="128" value="32"></label>
+<label><span>KV state per request <output data-value="kv">2.00 GB</output></span><input aria-label="KV state per request in decimal gigabytes" name="kv" type="range" min="0" max="8" step="0.25" value="2"></label>
+</div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="weights">400 GB</strong><span>All resident weights</span></div><div><strong data-result="cache">64 GB</strong><span>Concurrent KV state</span></div><div><strong data-result="memory">464 GB</strong><span>Sum of these two components</span></div></div>
+<div class="ledger-bar" aria-hidden="true"><span data-bar="weights" style="width:86.2069%"></span><span data-bar="cache" style="width:13.7931%"></span></div>
+<p class="experiment-explanation" data-result="detail">The active parameter fraction is 10.0%. Changing it alone does not reduce resident weight storage in this toy.</p>
+<p class="experiment-footnote">Decimal GB; all weights are resident across the system. KV size is an independent input, not inferred from active parameters. Excludes quantization metadata, activations, workspaces, replication and sharding overhead. This is storage arithmetic, not a latency or total device-memory prediction; offloading changes the assumptions.</p>
+</section>
+
+<p>A rough serving guide is to compare compute time, HBM traffic time and interconnect time:</p>
+<div class="math-block">T_{\mathrm{step}}\approx\max\left(\frac{F}{C},\frac{D_{\mathrm{HBM}}}{B_{\mathrm{HBM}}},\frac{D_{\mathrm{net}}}{B_{\mathrm{net}}}\right)+T_{\mathrm{unhidden}}.</div>
+
+<p>This optimistic model assumes substantial overlap. <code>F</code> is work, <code>C</code> achieved compute rate, <code>D</code> bytes moved, <code>B</code> achieved bandwidth, and the final term covers overhead that is not hidden. Dependencies, load imbalance and queueing can make reality much worse. A vendor's peak FLOPs should not be inserted as if they were the achieved rate of an irregular workload.</p>
+<p>Evaluating an architecture proposal requires identifying the dominant term in this budget and the information it gives up to reduce that term.</p>
+<h2 id="moe">Compute and communication bottlenecks in MoE</h2>
+<p>Sparse experts allow a model to carry more capacity than it executes on one token. DeepSeek-V3's report describes routing and load-balancing choices alongside numerical and training infrastructure, illustrating why an MoE is more than a collection of smaller MLPs. Which expert is active affects both learning and dispatch. <sup class="citation" id="cite-deepseek-v3-1"><a href="#ref-deepseek-v3" aria-label="Reference 1: DeepSeek-V3 Technical Report">[1]</a></sup></p>
+<p>A router that sends too much traffic to a few experts can leave devices idle while others queue. Increasing expert parallelism can lower per-device weight residency while increasing communication. Batch size changes how efficiently each expert's work is grouped. Those are coupled decisions.</p>
+<p>The vLLM implementation report for Muse Spark Open describes 816B total parameters, 42B active per token, latent projections around its experts, and a mix of local and global attention layers. Active parameters mainly affect computation, total parameters determine weight storage, and the attention pattern affects KV cache. These details apply to <strong>Spark Open</strong>; whether closed Muse variants use the same design is undisclosed. <sup class="citation" id="cite-vllm-muse-2026-1"><a href="#ref-vllm-muse-2026" aria-label="Reference 2: Day 0 support for Muse Spark Open on vLLM">[2]</a></sup></p>
+<p>An MoE result therefore needs to specify its parallelism plan. Experts spread across a slow interconnect can be expensive even when few parameters activate. A denser model with fewer synchronization points may win at the intended batch size. The deployment is part of the comparison.</p>
+<h2 id="attention">What efficient attention saves and what it can lose</h2>
+<p>Efficient attention covers several optimizations with different effects on computation and storage.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Mechanism</th>
+<th>What becomes cheaper</th>
+<th>What needs checking</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Shared KV heads or latent KV</td>
+<td>Stored state per token</td>
+<td>Which distinctions the compressed representation retains</td>
+</tr>
+<tr>
+<td>Sliding windows plus global layers</td>
+<td>Access to distant history in many layers</td>
+<td>Where long-range information can enter the computation</td>
+</tr>
+<tr>
+<td>Recurrent or linear-attention state</td>
+<td>Maintaining a bounded summary of history</td>
+<td>Whether a later query needs a detail already overwritten</td>
+</tr>
+<tr>
+<td>Sparse token/block selection</td>
+<td>Expensive attention over all stored history</td>
+<td>Whether the selector finds the decisive evidence</td>
+</tr>
+<tr>
+<td>Hierarchical compression</td>
+<td>Storing and consulting distant history</td>
+<td>Whether coarse summaries preserve the relevant granularity</td>
+</tr>
+</tbody>
+</table></div>
+<p>DeepSeek-V2's MLA compresses the per-token attention state. V3.2's DSA changes which history receives expensive attention. V4 adds compressed attention designs. These are not three names for the same optimization: a compressed state can still be searched densely; sparse access can still depend on a substantial cache. <sup class="citation" id="cite-deepseek-v2-1"><a href="#ref-deepseek-v2" aria-label="Reference 3: DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model">[3]</a></sup> <sup class="citation" id="cite-deepseek32-1"><a href="#ref-deepseek32" aria-label="Reference 4: DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models">[4]</a></sup> <sup class="citation" id="cite-deepseek-v4-1"><a href="#ref-deepseek-v4" aria-label="Reference 5: DeepSeek-V4 Technical Report">[5]</a></sup></p>
+<p>Kimi K3's hybrid attention and MiniMax's Lightning Attention lineage combine cheap state propagation with more expressive access at selected layers. MiniMax Sparse Attention explores block selection and kernel design. GLM-5 uses sparse attention in a system built for agentic engineering. The reports expose different operating choices, rather than a single universally best substitute for full attention. <sup class="citation" id="cite-kimi3-1"><a href="#ref-kimi3" aria-label="Reference 6: Kimi K3 Technical Report">[6]</a></sup> <sup class="citation" id="cite-minimax01-1"><a href="#ref-minimax01" aria-label="Reference 7: MiniMax-01: Scaling Foundation Models with Lightning Attention">[7]</a></sup> <sup class="citation" id="cite-minimax-sparse-1"><a href="#ref-minimax-sparse" aria-label="Reference 8: MiniMax Sparse Attention">[8]</a></sup> <sup class="citation" id="cite-glm5-1"><a href="#ref-glm5" aria-label="Reference 9: GLM-5: from Vibe Coding to Agentic Engineering">[9]</a></sup></p>
+<p>A selector can impose a <strong>recall ceiling</strong> on downstream reasoning. Suppose an expensive reasoner would solve a task if it saw the correct block, but its retrieval or sparse selector misses that block 10% of the time. Improving the expensive reasoner cannot fix those misses without changing the access path. This is a thought experiment; real models can have redundant routes and distributed information. It suggests testing retrieval and downstream reasoning separately.</p>
+<p>A useful stress test places a correction in an unremarkable sentence far from the original fact. Ask for a decision that must reverse because of the correction. Vary distance, repetition and compression. A model that retrieves salient names but loses the correction has passed the wrong test for a persistent agent.</p>
+<h2 id="families">Public architecture details across nine model families</h2>
+<p>The following table highlights public mechanisms useful for this discussion. A row is a selected lineage, not a complete inventory or a “latest model” leaderboard.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Family</th>
+<th>Main reports and releases</th>
+<th>Disclosed designs and remaining unknowns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OpenAI</td>
+<td>GPT-3 → GPT-4/4o → reasoning system cards; gpt-oss as a separate open branch</td>
+<td>Product capabilities and evaluations evolve substantially. gpt-oss exposes MoE and attention details; these do not establish proprietary GPT internals. <sup class="citation" id="cite-gpt4-1"><a href="#ref-gpt4" aria-label="Reference 10: GPT-4 Technical Report">[10]</a></sup> <sup class="citation" id="cite-gpt-oss-1"><a href="#ref-gpt-oss" aria-label="Reference 11: gpt-oss-120b &amp; gpt-oss-20b Model Card">[11]</a></sup> <sup class="citation" id="cite-gpt6-1"><a href="#ref-gpt6" aria-label="Reference 12: GPT-6.2 System Card">[12]</a></sup></td>
+</tr>
+<tr>
+<td>Anthropic</td>
+<td>Constitutional AI; Claude system cards; agent engineering reports</td>
+<td>Feedback, tool use and execution design are visible research axes. Complete current attention and optimizer recipes remain undisclosed in the cited cards. <sup class="citation" id="cite-constitutional-1"><a href="#ref-constitutional" aria-label="Reference 13: Constitutional AI: Harmlessness from AI Feedback">[13]</a></sup> <sup class="citation" id="cite-claude-current-1"><a href="#ref-claude-current" aria-label="Reference 14: Claude Fable 5.2 and Claude Mythos 5.2 System Card">[14]</a></sup></td>
+</tr>
+<tr>
+<td>Google / Gemini</td>
+<td>Gemini → 1.5 → 2.5; later model cards</td>
+<td>Native multimodality, sparse capacity, long context and reasoning effort can be studied through public reports. A model card's capability claim is not a full block diagram. <sup class="citation" id="cite-gemini1-1"><a href="#ref-gemini1" aria-label="Reference 15: Gemini: A Family of Highly Capable Multimodal Models">[15]</a></sup> <sup class="citation" id="cite-gemini15-1"><a href="#ref-gemini15" aria-label="Reference 16: Gemini 1.5: Unlocking multimodal understanding across millions of tokens of context">[16]</a></sup> <sup class="citation" id="cite-gemini25-1"><a href="#ref-gemini25" aria-label="Reference 17: Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities">[17]</a></sup> <sup class="citation" id="cite-gemini3-1"><a href="#ref-gemini3" aria-label="Reference 18: Gemini 3 Pro Model Card">[18]</a></sup></td>
+</tr>
+<tr>
+<td>Meta / Muse</td>
+<td>Llama lineage; Chameleon/Transfusion; Muse Spark Open and Muse product releases</td>
+<td>Early fusion, alternative generation objectives and an open serving architecture are concrete. Muse here is Meta's frontier family; closed-product memory mechanisms remain unknown. <sup class="citation" id="cite-meta-llama4-1"><a href="#ref-meta-llama4" aria-label="Reference 19: Llama 4 Model Card">[19]</a></sup> <sup class="citation" id="cite-transfusion-1"><a href="#ref-transfusion" aria-label="Reference 20: Transfusion: Predict the Next Token and Diffuse Images with One Multi-Modal Model">[20]</a></sup> <sup class="citation" id="cite-muse-open-1"><a href="#ref-muse-open" aria-label="Reference 21: Muse Spark Open — Meta OSS Cookbook">[21]</a></sup> <sup class="citation" id="cite-muse-wonder-1"><a href="#ref-muse-wonder" aria-label="Reference 22: Introducing Muse Wonder and Muse Wonder Full: Frontier Models for Agents">[22]</a></sup></td>
+</tr>
+<tr>
+<td>Kimi</td>
+<td>k1.5 → K2 → K2.5 → K3</td>
+<td>RL budgets, large MoE training, visual agents and hybrid attention are distinct stages of the lineage. Coordinator behavior and attention design solve different problems. <sup class="citation" id="cite-kimi15-1"><a href="#ref-kimi15" aria-label="Reference 23: Kimi k1.5: Scaling Reinforcement Learning with LLMs">[23]</a></sup> <sup class="citation" id="cite-kimi2-1"><a href="#ref-kimi2" aria-label="Reference 24: Kimi K2: Open Agentic Intelligence">[24]</a></sup> <sup class="citation" id="cite-kimi25-1"><a href="#ref-kimi25" aria-label="Reference 25: Kimi K2.5: Visual Agentic Intelligence">[25]</a></sup> <sup class="citation" id="cite-kimi3-2"><a href="#ref-kimi3" aria-label="Reference 6: Kimi K3 Technical Report">[6]</a></sup></td>
+</tr>
+<tr>
+<td>DeepSeek</td>
+<td>V2/V3 → V3.2/V4; R1 as a reasoning line</td>
+<td>KV compression, routing, MTP, sparse access and post-training can be examined separately. R1-Zero alone does not describe the full R1 pipeline. <sup class="citation" id="cite-deepseek-v3-2"><a href="#ref-deepseek-v3" aria-label="Reference 1: DeepSeek-V3 Technical Report">[1]</a></sup> <sup class="citation" id="cite-deepseek-r1-1"><a href="#ref-deepseek-r1" aria-label="Reference 26: DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning">[26]</a></sup> <sup class="citation" id="cite-deepseek-v4-2"><a href="#ref-deepseek-v4" aria-label="Reference 5: DeepSeek-V4 Technical Report">[5]</a></sup></td>
+</tr>
+<tr>
+<td>GLM / Z.ai</td>
+<td>GLM → GLM-4.5 → GLM-5</td>
+<td>Objectives evolve toward agent/reasoning/coding workloads; the later report connects sparse attention with an agent-training system. <sup class="citation" id="cite-glm-1"><a href="#ref-glm" aria-label="Reference 27: GLM: General Language Model Pretraining with Autoregressive Blank Infilling">[27]</a></sup> <sup class="citation" id="cite-glm45-1"><a href="#ref-glm45" aria-label="Reference 28: GLM-4.5: Agentic, Reasoning, and Coding (ARC) Foundation Models">[28]</a></sup> <sup class="citation" id="cite-glm5-2"><a href="#ref-glm5" aria-label="Reference 9: GLM-5: from Vibe Coding to Agentic Engineering">[9]</a></sup></td>
+</tr>
+<tr>
+<td>MiniMax</td>
+<td>MiniMax-01 → M1; Sparse Attention</td>
+<td>Recurrent-style efficiency, long reasoning and selected global access illustrate different context-cost compromises. Maximum context is not a memory correctness guarantee. <sup class="citation" id="cite-minimax01-2"><a href="#ref-minimax01" aria-label="Reference 7: MiniMax-01: Scaling Foundation Models with Lightning Attention">[7]</a></sup> <sup class="citation" id="cite-minimax-m1-1"><a href="#ref-minimax-m1" aria-label="Reference 29: MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention">[29]</a></sup> <sup class="citation" id="cite-minimax-sparse-2"><a href="#ref-minimax-sparse" aria-label="Reference 8: MiniMax Sparse Attention">[8]</a></sup></td>
+</tr>
+<tr>
+<td>ERNIE / Baidu</td>
+<td>ERNIE 3.0 → 4.5 → 5.5 Flash Base; VHA, Multi-View MoE, ECHO</td>
+<td>Knowledge objectives, staged multimodal sharing, head/routing efficiency and future-token supervision have separate mechanisms. A base-model report does not reveal a deployed assistant's entire training recipe. <sup class="citation" id="cite-ernie3-1"><a href="#ref-ernie3" aria-label="Reference 30: ERNIE 3.0: Large-scale Knowledge Enhanced Pre-training for Language Understanding and Generation">[30]</a></sup> <sup class="citation" id="cite-ernie45-1"><a href="#ref-ernie45" aria-label="Reference 31: ERNIE 4.5 Technical Report">[31]</a></sup> <sup class="citation" id="cite-ernie55-1"><a href="#ref-ernie55" aria-label="Reference 32: ERNIE 5.5 Flash Base">[32]</a></sup> <sup class="citation" id="cite-ernie-vha-1"><a href="#ref-ernie-vha" aria-label="Reference 33: Virtual Head Attention">[33]</a></sup> <sup class="citation" id="cite-ernie-multi-router-1"><a href="#ref-ernie-multi-router" aria-label="Reference 34: Multi-View MoE: Letting Every Router Shape Expert Computation">[34]</a></sup> <sup class="citation" id="cite-ernie-echo-1"><a href="#ref-ernie-echo" aria-label="Reference 35: ECHO: Efficient Causal Self-Recursion Beyond Auxiliary Multi-Token Prediction">[35]</a></sup></td>
+</tr>
+</tbody>
+</table></div>
+<p>Some reports disclose capabilities and training stages without specifying the architecture. A closed model’s improvement does not identify how much came from architecture, data, or optimization. The internals of a related open release cannot be assumed to apply to the closed model.</p>
+<h2 id="co-design">How training design affects inference</h2>
+<p>Multi-token prediction illustrates why architecture cannot be read from inference alone. DeepSeek-V3 uses future-token supervision during training and describes reusing the MTP module for speculation. ERNIE's ECHO explores shared recursive computation. A method can improve representations even when deployment does not activate its drafting path. Training benefit and serving acceleration require separate evidence. <sup class="citation" id="cite-deepseek-v3-3"><a href="#ref-deepseek-v3" aria-label="Reference 1: DeepSeek-V3 Technical Report">[1]</a></sup> <sup class="citation" id="cite-ernie-echo-2"><a href="#ref-ernie-echo" aria-label="Reference 35: ECHO: Efficient Causal Self-Recursion Beyond Auxiliary Multi-Token Prediction">[35]</a></sup></p>
+<p>Numerical consistency between training and rollout also needs checking. Recent vLLM work measures and aligns log-probabilities produced by identical weights under the two execution paths. Kernel changes can affect both throughput and the probabilities used in training; the gains need to be compared at the same configuration. <sup class="citation" id="cite-vllm-consistency-2026-1"><a href="#ref-vllm-consistency-2026" aria-label="Reference 36: Finish RL Training Faster: Bitwise-Consistent, High-Performance, Agent-Driven">[36]</a></sup></p>
+<p>Multimodal serving placement also depends on the architecture. Encoder/prefill/decode separation lets serving resources follow an image-heavy or speech-heavy workload independently. A shared backbone does not force all stages onto one device, or make encoding free. <sup class="citation" id="cite-vllm-epd-2026-1"><a href="#ref-vllm-epd-2026" aria-label="Reference 37: Encoder Disaggregation in vLLM: Scaling Multimodal Serving with EPD">[37]</a></sup></p>
+<p>A resource-based comparison separates the effects of different architectural changes. Raschka's recent technical survey separates residual-path changes, compressed attention and active-parameter ratios; making it easier to compare their effects on computation, memory, and communication. <sup class="citation" id="cite-raschka-architecture-2026-1"><a href="#ref-raschka-architecture-2026" aria-label="Reference 38: Recent Developments in LLM Architectures: KV Sharing, mHC, and Compressed Attention">[38]</a></sup></p>
+<h2 id="prediction">Comparing operating points</h2>
+<p>For long-running agents, relevant costs include <strong>state storage, selective access, and state transfer</strong>. Batch-one interaction, batched reasoning, and audiovisual streaming place different demands on these operations, so an architecture comparison needs explicit operating points.</p>
+<p>Each design has costs. Better kernels keep extending the useful range of dense attention. Recurrence can discard decisive evidence, and routing can consume the time saved by sparse arithmetic. A better data or training recipe can also outweigh a modest systems advantage on the tasks that matter.</p>
+<p>One comparison fixes the required quality and sweeps context length, concurrency, and topology. Weight residency, cache growth, communication, prefill, decode, and tail latency belong on the same worksheet as failures caused by moving or correcting evidence. In a training comparison, data and optimization budgets need to be as closely matched as practical.</p>
+<p>Plot task quality against latency and GPU-hours, then inspect failed examples at each configuration. This helps identify the effects of compression, routing, and state transfer.</p>
+<p>For worked examples, see <a href="sparse-attention-cost.html">Sparse Attention and Cost</a> separates arithmetic, KV traffic and complete runtime; <a href="gpu-budget.html">GPU Fleet Planning</a> turns serving demand and the remaining training window into conditional model-size bounds.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-deepseek-v3"><a class="ref-title" href="https://arxiv.org/html/2412.19437v2">DeepSeek-V3 Technical Report</a> · 2024 <a class="ref-back" href="#cite-deepseek-v3-1" aria-label="Back to citation 1.1">↩1</a> <a class="ref-back" href="#cite-deepseek-v3-2" aria-label="Back to citation 1.2">↩2</a> <a class="ref-back" href="#cite-deepseek-v3-3" aria-label="Back to citation 1.3">↩3</a></li><li id="ref-vllm-muse-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-10-15-muse-spark-open">Day 0 support for Muse Spark Open on vLLM</a> · 2026 <a class="ref-back" href="#cite-vllm-muse-2026-1" aria-label="Back to citation 2.1">↩</a></li><li id="ref-deepseek-v2"><a class="ref-title" href="https://arxiv.org/html/2405.04434v5">DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model</a> · 2024 <a class="ref-back" href="#cite-deepseek-v2-1" aria-label="Back to citation 3.1">↩</a></li><li id="ref-deepseek32"><a class="ref-title" href="https://arxiv.org/html/2512.02556v1">DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models</a> · 2025 <a class="ref-back" href="#cite-deepseek32-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-deepseek-v4"><a class="ref-title" href="https://arxiv.org/html/2606.19348v1">DeepSeek-V4 Technical Report</a> · 2026 <a class="ref-back" href="#cite-deepseek-v4-1" aria-label="Back to citation 5.1">↩1</a> <a class="ref-back" href="#cite-deepseek-v4-2" aria-label="Back to citation 5.2">↩2</a></li><li id="ref-kimi3"><a class="ref-title" href="https://arxiv.org/html/2607.24653v1">Kimi K3 Technical Report</a> · 2026 <a class="ref-back" href="#cite-kimi3-1" aria-label="Back to citation 6.1">↩1</a> <a class="ref-back" href="#cite-kimi3-2" aria-label="Back to citation 6.2">↩2</a></li><li id="ref-minimax01"><a class="ref-title" href="https://arxiv.org/pdf/2501.08313">MiniMax-01: Scaling Foundation Models with Lightning Attention</a> · 2025 <a class="ref-back" href="#cite-minimax01-1" aria-label="Back to citation 7.1">↩1</a> <a class="ref-back" href="#cite-minimax01-2" aria-label="Back to citation 7.2">↩2</a></li><li id="ref-minimax-sparse"><a class="ref-title" href="https://arxiv.org/html/2606.13392v1">MiniMax Sparse Attention</a> · 2026 <a class="ref-back" href="#cite-minimax-sparse-1" aria-label="Back to citation 8.1">↩1</a> <a class="ref-back" href="#cite-minimax-sparse-2" aria-label="Back to citation 8.2">↩2</a></li><li id="ref-glm5"><a class="ref-title" href="https://arxiv.org/html/2602.15763v1">GLM-5: from Vibe Coding to Agentic Engineering</a> · 2026 <a class="ref-back" href="#cite-glm5-1" aria-label="Back to citation 9.1">↩1</a> <a class="ref-back" href="#cite-glm5-2" aria-label="Back to citation 9.2">↩2</a></li><li id="ref-gpt4"><a class="ref-title" href="https://arxiv.org/html/2303.08774v6">GPT-4 Technical Report</a> · 2023 <a class="ref-back" href="#cite-gpt4-1" aria-label="Back to citation 10.1">↩</a></li><li id="ref-gpt-oss"><a class="ref-title" href="https://arxiv.org/html/2508.10925v1">gpt-oss-120b &amp; gpt-oss-20b Model Card</a> · 2025 <a class="ref-back" href="#cite-gpt-oss-1" aria-label="Back to citation 11.1">↩</a></li><li id="ref-gpt6"><a class="ref-title" href="https://deploymentsafety.openai.com/gpt-6-2-astra-sol">GPT-6.2 System Card</a> · 2026 <a class="ref-back" href="#cite-gpt6-1" aria-label="Back to citation 12.1">↩</a></li><li id="ref-constitutional"><a class="ref-title" href="https://arxiv.org/html/2212.08073v1">Constitutional AI: Harmlessness from AI Feedback</a> · 2022 <a class="ref-back" href="#cite-constitutional-1" aria-label="Back to citation 13.1">↩</a></li><li id="ref-claude-current"><a class="ref-title" href="https://assets.claude.com/27d60918d218125e7504bc7354c4b4626ec56b11.pdf">Claude Fable 5.2 and Claude Mythos 5.2 System Card</a> · 2026 <a class="ref-back" href="#cite-claude-current-1" aria-label="Back to citation 14.1">↩</a></li><li id="ref-gemini1"><a class="ref-title" href="https://arxiv.org/html/2312.11805v5">Gemini: A Family of Highly Capable Multimodal Models</a> · 2023 <a class="ref-back" href="#cite-gemini1-1" aria-label="Back to citation 15.1">↩</a></li><li id="ref-gemini15"><a class="ref-title" href="https://arxiv.org/html/2403.05530v5">Gemini 1.5: Unlocking multimodal understanding across millions of tokens of context</a> · 2024 <a class="ref-back" href="#cite-gemini15-1" aria-label="Back to citation 16.1">↩</a></li><li id="ref-gemini25"><a class="ref-title" href="https://arxiv.org/html/2507.06261v1">Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities</a> · 2025 <a class="ref-back" href="#cite-gemini25-1" aria-label="Back to citation 17.1">↩</a></li><li id="ref-gemini3"><a class="ref-title" href="https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-Pro-Model-Card.pdf">Gemini 3 Pro Model Card</a> · 2025 / updated 2026 <a class="ref-back" href="#cite-gemini3-1" aria-label="Back to citation 18.1">↩</a></li><li id="ref-meta-llama4"><a class="ref-title" href="https://github.com/meta-llama/llama-models/blob/main/models/llama4/MODEL_CARD.md">Llama 4 Model Card</a> · 2025 <a class="ref-back" href="#cite-meta-llama4-1" aria-label="Back to citation 19.1">↩</a></li><li id="ref-transfusion"><a class="ref-title" href="https://arxiv.org/html/2408.11039v1">Transfusion: Predict the Next Token and Diffuse Images with One Multi-Modal Model</a> · 2024 <a class="ref-back" href="#cite-transfusion-1" aria-label="Back to citation 20.1">↩</a></li><li id="ref-muse-open"><a class="ref-title" href="https://github.com/meta-models/meta-oss-cookbook/tree/main/muse-spark">Muse Spark Open — Meta OSS Cookbook</a> · 2026 <a class="ref-back" href="#cite-muse-open-1" aria-label="Back to citation 21.1">↩</a></li><li id="ref-muse-wonder"><a class="ref-title" href="https://about.fb.com/news/2026/10/introducing-muse-wonder-models/">Introducing Muse Wonder and Muse Wonder Full: Frontier Models for Agents</a> · 2026 <a class="ref-back" href="#cite-muse-wonder-1" aria-label="Back to citation 22.1">↩</a></li><li id="ref-kimi15"><a class="ref-title" href="https://arxiv.org/html/2501.12599v1">Kimi k1.5: Scaling Reinforcement Learning with LLMs</a> · 2025 <a class="ref-back" href="#cite-kimi15-1" aria-label="Back to citation 23.1">↩</a></li><li id="ref-kimi2"><a class="ref-title" href="https://arxiv.org/html/2507.20534v1">Kimi K2: Open Agentic Intelligence</a> · 2025 <a class="ref-back" href="#cite-kimi2-1" aria-label="Back to citation 24.1">↩</a></li><li id="ref-kimi25"><a class="ref-title" href="https://raw.githubusercontent.com/MoonshotAI/Kimi-K2.5/master/tech_report.pdf">Kimi K2.5: Visual Agentic Intelligence</a> · 2026 <a class="ref-back" href="#cite-kimi25-1" aria-label="Back to citation 25.1">↩</a></li><li id="ref-deepseek-r1"><a class="ref-title" href="https://arxiv.org/html/2501.12948v1">DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning</a> · 2025 <a class="ref-back" href="#cite-deepseek-r1-1" aria-label="Back to citation 26.1">↩</a></li><li id="ref-glm"><a class="ref-title" href="https://arxiv.org/html/2103.10360v2">GLM: General Language Model Pretraining with Autoregressive Blank Infilling</a> · 2021 <a class="ref-back" href="#cite-glm-1" aria-label="Back to citation 27.1">↩</a></li><li id="ref-glm45"><a class="ref-title" href="https://arxiv.org/html/2508.06471v1">GLM-4.5: Agentic, Reasoning, and Coding (ARC) Foundation Models</a> · 2025 <a class="ref-back" href="#cite-glm45-1" aria-label="Back to citation 28.1">↩</a></li><li id="ref-minimax-m1"><a class="ref-title" href="https://arxiv.org/html/2506.13585v1">MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention</a> · 2025 <a class="ref-back" href="#cite-minimax-m1-1" aria-label="Back to citation 29.1">↩</a></li><li id="ref-ernie3"><a class="ref-title" href="https://arxiv.org/pdf/2107.02137">ERNIE 3.0: Large-scale Knowledge Enhanced Pre-training for Language Understanding and Generation</a> · 2021 <a class="ref-back" href="#cite-ernie3-1" aria-label="Back to citation 30.1">↩</a></li><li id="ref-ernie45"><a class="ref-title" href="https://raw.githubusercontent.com/PaddlePaddle/ERNIE/release/v1.5/docs/ERNIE_4_5_Technical_Report.pdf">ERNIE 4.5 Technical Report</a> · 2025 <a class="ref-back" href="#cite-ernie45-1" aria-label="Back to citation 31.1">↩</a></li><li id="ref-ernie55"><a class="ref-title" href="https://ernie.baidu.com/release/ernie-5-5-flash-base/">ERNIE 5.5 Flash Base</a> · 2026 <a class="ref-back" href="#cite-ernie55-1" aria-label="Back to citation 32.1">↩</a></li><li id="ref-ernie-vha"><a class="ref-title" href="https://arxiv.org/html/2610.17959v1">Virtual Head Attention</a> · 2026 <a class="ref-back" href="#cite-ernie-vha-1" aria-label="Back to citation 33.1">↩</a></li><li id="ref-ernie-multi-router"><a class="ref-title" href="https://arxiv.org/html/2610.40577v1">Multi-View MoE: Letting Every Router Shape Expert Computation</a> · 2026 <a class="ref-back" href="#cite-ernie-multi-router-1" aria-label="Back to citation 34.1">↩</a></li><li id="ref-ernie-echo"><a class="ref-title" href="https://arxiv.org/html/2610.24766v1">ECHO: Efficient Causal Self-Recursion Beyond Auxiliary Multi-Token Prediction</a> · 2026 <a class="ref-back" href="#cite-ernie-echo-1" aria-label="Back to citation 35.1">↩1</a> <a class="ref-back" href="#cite-ernie-echo-2" aria-label="Back to citation 35.2">↩2</a></li><li id="ref-vllm-consistency-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-10-14-train-inference-consistency">Finish RL Training Faster: Bitwise-Consistent, High-Performance, Agent-Driven</a> · 2026 <a class="ref-back" href="#cite-vllm-consistency-2026-1" aria-label="Back to citation 36.1">↩</a></li><li id="ref-vllm-epd-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-11-11-encoder-disaggregation-epd">Encoder Disaggregation in vLLM: Scaling Multimodal Serving with EPD</a> · 2026 <a class="ref-back" href="#cite-vllm-epd-2026-1" aria-label="Back to citation 37.1">↩</a></li><li id="ref-raschka-architecture-2026"><a class="ref-title" href="https://magazine.sebastianraschka.com/p/recent-developments-in-llm-architectures">Recent Developments in LLM Architectures: KV Sharing, mHC, and Compressed Attention</a> · 2026 <a class="ref-back" href="#cite-raschka-architecture-2026-1" aria-label="Back to citation 38.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="context-and-memory.html"><small>Previous post</small>Long Context and Agent Memory</a><a href="games-and-self-play.html"><small>Next post</small>Self-Play: Opponent Populations and Transfer</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>

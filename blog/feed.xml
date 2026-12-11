@@ -1,0 +1,170 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss version="2.0">
+  <channel>
+    <title>Xiaofan Li · Blog</title>
+    <link>https://shalfun.github.io/#blog</link>
+    <description>Notes on models, systems, and robotics by Xiaofan Li.</description>
+    <language>en</language>
+    <lastBuildDate>Fri, 04 Dec 2026 00:00:00 +0800</lastBuildDate>
+    <item>
+      <title>DeepSeek V4.1 Flash: CSA2, MoE, and Infrastructure Cost</title>
+      <link>https://shalfun.github.io/blog/deepseek-v41-infra.html</link>
+      <guid>https://shalfun.github.io/blog/deepseek-v41-infra.html</guid>
+      <description>CSA2 and MoE infrastructure, with VLM mixed-grid batching, CUDA Graph measurements, a long-document CP design, and DCP recovery checks.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Model infrastructure</category>
+    </item>
+    <item>
+      <title>Looped Transformers: Accuracy and Inference Cost</title>
+      <link>https://shalfun.github.io/blog/looped-transformers.html</link>
+      <guid>https://shalfun.github.io/blog/looped-transformers.html</guid>
+      <description>Shared weights reduce model storage. Whether they also reduce the cost of a correct answer depends on loop count, KV state, and output length.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Architecture</category>
+    </item>
+    <item>
+      <title>Simulation Audits: Parameters, Control, and Scoring</title>
+      <link>https://shalfun.github.io/blog/simulation-reality.html</link>
+      <guid>https://shalfun.github.io/blog/simulation-reality.html</guid>
+      <description>Parameter delivery, controller semantics, and scoring in simulation, using the RoboDojo audit by Bo Peng, Wenhao Chai, and Zhifei Li as a case study.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Robotics</category>
+    </item>
+    <item>
+      <title>Evaluation and Reward Hacking</title>
+      <link>https://shalfun.github.io/blog/evaluation-and-reward.html</link>
+      <guid>https://shalfun.github.io/blog/evaluation-and-reward.html</guid>
+      <description>A judge can look reliable on random samples while a policy learns to exploit its rare false positives. Evaluation needs to follow that change in distribution.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Learning</category>
+    </item>
+    <item>
+      <title>Agent Security: Authorization, Compaction, and Recovery</title>
+      <link>https://shalfun.github.io/blog/agent-security.html</link>
+      <guid>https://shalfun.github.io/blog/agent-security.html</guid>
+      <description>A rejected prompt injection can re-enter execution through summaries or retries. Authorization sources, monitoring coverage, and recovery checks need to account for these paths.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Systems</category>
+    </item>
+    <item>
+      <title>LLM Architectures: MoE, Attention, and Persistent State</title>
+      <link>https://shalfun.github.io/blog/model-architecture.html</link>
+      <guid>https://shalfun.github.io/blog/model-architecture.html</guid>
+      <description>MoE, MLA, recurrent depth, and hybrid attention move costs between weights, compute, KV cache, and communication. Parameter count hides most of those choices.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Architecture</category>
+    </item>
+    <item>
+      <title>Long Context and Agent Memory</title>
+      <link>https://shalfun.github.io/blog/context-and-memory.html</link>
+      <guid>https://shalfun.github.io/blog/context-and-memory.html</guid>
+      <description>Long context holds more information; agent memory also needs to handle corrections, expiry, and deletion. KV costs, memory layers, and evaluation methods explain the differences.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Systems</category>
+    </item>
+    <item>
+      <title>Agent Harnesses: State, Recovery, and Evaluation</title>
+      <link>https://shalfun.github.io/blog/agent-harness.html</link>
+      <guid>https://shalfun.github.io/blog/agent-harness.html</guid>
+      <description>Task state, versioned evidence, and recovery after interrupted agent runs, with controlled experiments for separating model and harness effects.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Systems</category>
+    </item>
+    <item>
+      <title>DFlash: Parallel Drafting and Serving Cost</title>
+      <link>https://shalfun.github.io/blog/dflash.html</link>
+      <guid>https://shalfun.github.io/blog/dflash.html</guid>
+      <description>DFlash’s Llama comparison includes a run with lower acceptance than EAGLE-3 and higher speed. Block drafting helps explain why.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Inference</category>
+    </item>
+    <item>
+      <title>Working with Agents: Verification and Skill Retention</title>
+      <link>https://shalfun.github.io/blog/critical-thinking-agents.html</link>
+      <guid>https://shalfun.github.io/blog/critical-thinking-agents.html</guid>
+      <description>How verification, review cost, and retained understanding interact in agent-assisted work, and what existing productivity and learning studies establish.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Practice</category>
+    </item>
+    <item>
+      <title>Whole-Body Control: Motion Priors and Contact Feedback</title>
+      <link>https://shalfun.github.io/blog/whole-body-control.html</link>
+      <guid>https://shalfun.github.io/blog/whole-body-control.html</guid>
+      <description>SONIC, SuperMimic, and contact-aware manipulation: motion coverage, training cost, gradient reliability, and the observations needed for object interaction.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Robotics</category>
+    </item>
+    <item>
+      <title>slime and verl: Scheduling, Policy Lag, and Recovery</title>
+      <link>https://shalfun.github.io/blog/slime-verl.html</link>
+      <guid>https://shalfun.github.io/blog/slime-verl.html</guid>
+      <description>Comparing slime and verl through rollout placement, trajectory reduction, policy correction, weight publication, and recovery on a fixed GPU budget.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>RL systems</category>
+    </item>
+    <item>
+      <title>Self-Play: Opponent Populations and Transfer</title>
+      <link>https://shalfun.github.io/blog/games-and-self-play.html</link>
+      <guid>https://shalfun.github.io/blog/games-and-self-play.html</guid>
+      <description>Win rate against the previous checkpoint is insufficient to evaluate self-play. Opponent pools, move legality, and transfer to other games need separate evaluation.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Learning</category>
+    </item>
+    <item>
+      <title>Sparse Attention: Training and Inference Cost</title>
+      <link>https://shalfun.github.io/blog/sparse-attention-cost.html</link>
+      <guid>https://shalfun.github.io/blog/sparse-attention-cost.html</guid>
+      <description>An 8× attention-kernel speedup can become 1.37× for the whole model. Selection, backward, KV residency, and communication decide how much survives.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Architecture</category>
+    </item>
+    <item>
+      <title>Agentic RL: Reward Design and Rollout Consistency</title>
+      <link>https://shalfun.github.io/blog/agentic-rl.html</link>
+      <guid>https://shalfun.github.io/blog/agentic-rl.html</guid>
+      <description>What GRPO learns from a batch depends on reward contrast, verifier quality, and the gap between the rollout policy and the training policy.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Learning</category>
+    </item>
+    <item>
+      <title>Latent Reasoning: Supervision, Recurrent Updates, and Inference Cost</title>
+      <link>https://shalfun.github.io/blog/latent-reasoning.html</link>
+      <guid>https://shalfun.github.io/blog/latent-reasoning.html</guid>
+      <description>Coconut, CODI, Soft Thinking, and recurrent depth carry intermediate computation differently. A comparison of their supervision, gradient flow, stopping criteria, and inference cost.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Reasoning</category>
+    </item>
+    <item>
+      <title>Speculative Decoding: Sampling Correctness and Inference Cost</title>
+      <link>https://shalfun.github.io/blog/speculative-decoding.html</link>
+      <guid>https://shalfun.github.io/blog/speculative-decoding.html</guid>
+      <description>Rejection sampling explains distribution preservation; acceptance rate, drafting cost, and verification cost determine the end-to-end speedup.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Inference</category>
+    </item>
+    <item>
+      <title>Test-Time Compute: Search, Verification, and Budget Allocation</title>
+      <link>https://shalfun.github.io/blog/test-time-compute.html</link>
+      <guid>https://shalfun.github.io/blog/test-time-compute.html</guid>
+      <description>Eight attempts can contain a correct answer without returning it. The harder question is how to identify the answer worth returning.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Reasoning</category>
+    </item>
+    <item>
+      <title>Native Multimodality: Representations, Objectives, and Routing</title>
+      <link>https://shalfun.github.io/blog/native-multimodal.html</link>
+      <guid>https://shalfun.github.io/blog/native-multimodal.html</guid>
+      <description>How input representations, shared parameters, training objectives, and output pathways affect multimodal learning and inference.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Multimodality</category>
+    </item>
+    <item>
+      <title>GPU Fleet Allocation: Serving Capacity and Trainable Model Size</title>
+      <link>https://shalfun.github.io/blog/gpu-budget.html</link>
+      <guid>https://shalfun.github.io/blog/gpu-budget.html</guid>
+      <description>A worked 256-H100 budget: reserve serving capacity under an SLO, then check the training deadline, token budget, and per-rank memory before choosing model size.</description>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 +0800</pubDate>
+      <category>Systems</category>
+    </item>
+  </channel>
+</rss>

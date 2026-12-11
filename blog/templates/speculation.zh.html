@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="speculation" aria-labelledby="speculation-title">
+<span class="evidence-label">成本模型</span>
+<h3 id="speculation-title">多猜几个 token，真的更快吗？</h3>
+<p class="experiment-intro">以一次目标模型单 token 解码耗时为 1。假设每步接受率相同，验证成本由你指定，忽略排队、调度与通信。</p>
+<div class="experiment-controls"><label><span>接受率 α <output data-value="alpha">80%</output></span><input aria-label="草稿接受率" name="alpha" type="range" min="0" max="100" value="80"></label><label><span>草稿长度 γ <output data-value="gamma">5</output></span><input aria-label="草稿长度" name="gamma" type="range" min="1" max="16" value="5"></label><label><span>单步草稿成本 c <output data-value="cost">0.08</output></span><input aria-label="单步草稿相对成本" name="cost" type="range" min="0" max="50" value="8"></label><label><span>整段验证成本 v <output data-value="verify">1.20</output></span><input aria-label="整段验证相对成本" name="verify" type="range" min="100" max="400" value="120" step="5"></label></div>
+<div class="comparison-bars" aria-hidden="true"><div class="comparison-bar"><span>逐个解码</span><div class="bar-track"><div class="bar-fill" data-bar="baseline"></div></div><span data-label="baseline"></span></div><div class="comparison-bar"><span>投机解码</span><div class="bar-track"><div class="bar-fill" data-bar="spec"></div></div><span data-label="spec"></span></div></div>
+<div class="experiment-result" role="status" aria-live="polite"><strong class="experiment-number" data-result="speed">2.31×</strong><span class="experiment-explanation" data-result="explanation">每轮平均提交 3.69 个 token，花费 1.60 个时间单位。</span></div>
+<p class="experiment-footnote">解析示例，不是任何硬件或模型的性能测量。默认 E[L] = 3.68928，S = 3.68928 / (1.20 + 5 × 0.08) = 2.3058。验证成本随长度和 batch 变化，调长草稿时应重新测量 v。</p>
+</section>

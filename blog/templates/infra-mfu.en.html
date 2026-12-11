@@ -1,0 +1,15 @@
+<section class="experiment" data-demo="infra-mfu" aria-labelledby="infra-mfu-title">
+<span class="evidence-label">Useful work and elapsed time</span>
+<h3 id="infra-mfu-title">A lower MFU can accompany a faster step.</h3>
+<p class="experiment-intro">Fix the hypothetical aggregate peak at 1,000 TFLOP/s. The dense baseline uses 100 TFLOP in 250 ms. Set the sparse step’s required model work and total elapsed time independently.</p>
+<div class="demo-presets" role="group" aria-label="Illustrative utilization scenarios"><button type="button" data-infra-preset="base">Faster, lower MFU</button><button type="button" data-infra-preset="overhead">Overhead dominates</button><button type="button" data-infra-preset="optimized">Same work, less overhead</button></div>
+<div class="experiment-controls">
+<label for="infra-work"><span>Sparse model work<output data-value="workTf">25 TFLOP</output></span><input id="infra-work" name="workTf" aria-label="Required sparse model work in trillions of floating-point operations per step" type="range" min="10" max="80" step="5" value="25"></label>
+<label for="infra-time"><span>Sparse elapsed time<output data-value="elapsedMs">100 ms</output></span><input id="infra-time" name="elapsedMs" aria-label="Total sparse step time in milliseconds" type="range" min="80" max="400" step="10" value="100"></label>
+</div>
+<div class="infra-time-chart"><p>Step wall time · fixed 400 ms scale</p><div class="infra-time-row"><span>Dense</span><span class="infra-time-track" aria-hidden="true"><i style="width:62.5%"></i></span><span>250 ms</span></div><div class="infra-time-row"><span>Sparse</span><span class="infra-time-track" aria-hidden="true"><i data-infra-bar="sparse" style="width:25%"></i></span><span data-result="sparseTime">100 ms</span></div></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="denseMfu">40.0%</strong><span>Dense MFU</span></div><div><strong data-result="sparseMfu">25.0%</strong><span>Sparse MFU</span></div><div><strong data-result="speed">2.50×</strong><span>Dense time / sparse time</span></div></div>
+<p class="experiment-explanation" data-result="meaning">This sparse step is faster even though its MFU is lower. Compare time at matched usefulness and quality.</p>
+<p class="experiment-explanation" data-result="accounting">Using the unexecuted dense work would report 100.0% instead of the sparse model’s 25.0%. That is dense-equivalent accounting, not MFU.</p>
+<p class="experiment-footnote">Hypothetical arithmetic, not DeepSeek measurements. Both cases assume equally useful batches and adequate quality. Model FLOPs include required floating-point indexer/compressor work under a common precision convention. Elapsed time includes exposed overhead; it is an input, not a kernel prediction. The control limits keep modeled MFU at or below 100%.</p>
+</section>

@@ -1,0 +1,9 @@
+<section class="experiment" data-demo="loops" aria-labelledby="loops-title">
+<span class="evidence-label">Two explicit baselines</span>
+<h3 id="loops-title">Fewer stored weights, more work per token.</h3>
+<p class="experiment-intro">A toy model has 16 one-pass layers and a shared 16-layer core. Change the core's passes and the output length relative to the same 32-layer model run once.</p>
+<div class="experiment-controls"><label><span>Core passes R <output data-value="passes">4</output></span><input aria-label="Number of core passes" name="passes" type="range" min="1" max="8" value="4"></label><label><span>Relative output length <output data-value="length">50%</output></span><input aria-label="Output length as a percentage of the one-pass baseline" name="length" type="range" min="10" max="150" step="5" value="50"></label></div>
+<div class="metric-grid" role="status" aria-live="polite"><div><strong data-result="weights">40.0%</strong><span>Weight storage vs. an untied model with the same executed depth</span></div><div><strong data-result="token">2.50×</strong><span>Layer work per token vs. the one-pass 32-layer model</span></div><div><strong data-result="work">1.25×</strong><span>Total decode layer work vs. the one-pass model</span></div></div>
+<p class="experiment-explanation" data-result="detail">32 unique layers execute 80 layer visits per token. To reduce total decode layer work versus one pass, output length must fall below 40.0% of that baseline.</p>
+<p class="experiment-footnote">Equal layer sizes and per-visit costs; fixed 32 unique layers. Assumes comparable answer quality, which this illustration does not establish. Excludes prefill, embeddings, attention's context dependence, KV state, routing and serving overhead. Layer work is not a latency or FLOP benchmark.</p>
+</section>

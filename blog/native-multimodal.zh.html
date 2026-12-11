@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原生多模态：表示、训练目标与路由 · Shalfun</title><meta name="description" content="从输入表示、参数共享、训练目标和输出通路，分析多模态学习与推理中的取舍。"><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/native-multimodal.zh.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/native-multimodal.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/native-multimodal.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/native-multimodal.html"><meta property="og:locale" content="zh_CN"><meta property="og:title" content="原生多模态：表示、训练目标与路由"><meta property="og:description" content="从输入表示、参数共享、训练目标和输出通路，分析多模态学习与推理中的取舍。"><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/native-multimodal.zh.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/native-multimodal.zh.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.zh.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "原生多模态：表示、训练目标与路由", "description": "从输入表示、参数共享、训练目标和输出通路，分析多模态学习与推理中的取舍。", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "zh-CN", "mainEntityOfPage": "https://shalfun.github.io/blog/native-multimodal.zh.html", "image": "https://shalfun.github.io/blog/assets/covers/native-multimodal.zh.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">跳到正文</a>
+<nav class="navbar" aria-label="主导航"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog-zh" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog-zh">← Blog</a><nav class="language-switch" aria-label="阅读语言"><a href="native-multimodal.html" lang="en" hreflang="en">EN</a><a href="native-multimodal.zh.html" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a></nav></div>
+<header class="article-header"><h1>原生多模态：表示、训练目标与路由</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Chameleon 论文发布">主题日期 <time class="article-date" datetime="2024-05-16">2024.05.16</time></span><span class="article-updated">更新 <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="目录"><p>目录</p><div class="toc">
+<ul>
+<li><a href="#four-questions">表示、训练、目标与路由</a></li>
+<li><a href="#representation">表示决定什么信息还能找回来</a></li>
+<li><a href="#objectives">同一个骨干，可以容纳不同目标</a></li>
+<li><a href="#training-stages">联合训练从哪个阶段开始</a></li>
+<li><a href="#routing">稀疏专家不会自动解决平衡</a></li>
+<li><a href="#temporal-grounding">视频、音频与动作的时间对齐</a></li>
+<li><a href="#recent-sharing">理解与生成共享表示时的细节损失</a></li>
+<li><a href="#serving-contract">流式推理中的时间对齐与取消处理</a></li>
+<li><a href="#evaluation">消融实验的设计</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">回到顶部 ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>目录</summary><div class="toc">
+<ul>
+<li><a href="#four-questions">表示、训练、目标与路由</a></li>
+<li><a href="#representation">表示决定什么信息还能找回来</a></li>
+<li><a href="#objectives">同一个骨干，可以容纳不同目标</a></li>
+<li><a href="#training-stages">联合训练从哪个阶段开始</a></li>
+<li><a href="#routing">稀疏专家不会自动解决平衡</a></li>
+<li><a href="#temporal-grounding">视频、音频与动作的时间对齐</a></li>
+<li><a href="#recent-sharing">理解与生成共享表示时的细节损失</a></li>
+<li><a href="#serving-contract">流式推理中的时间对齐与取消处理</a></li>
+<li><a href="#evaluation">消融实验的设计</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/native-multimodal.zh.svg" alt="文本、视觉与音频进入共享模型，表示、训练目标和路由仍是不同设计选择。" width="800" height="420"></figure>
+<p>原生多模态涉及几个不同的选择：模态如何表示、参数在哪里共享、使用什么训练目标，以及如何产生输出。这些选择分别影响信息保留、梯度干扰和推理成本。</p>
+<p>图像 encoder 可以端到端训练，一个 Transformer 可以容纳不同目标，图像理解也可以只输出文本。这几件事需要分别解释。</p>
+<h2 id="four-questions">表示、训练、目标与路由</h2>
+<p>可以从四个维度分析这些架构选择：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>设计项</th>
+<th>需要检查的内容</th>
+<th>仍需单独验证的部分</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>表示</td>
+<td>离散 token、连续特征、latent patch、音频码</td>
+<td>每种模态都保留了同样有用的信息</td>
+</tr>
+<tr>
+<td>训练</td>
+<td>哪些组件、在哪个阶段、用什么数据联合训练</td>
+<td>所有模态从第一次更新就参与了训练</td>
+</tr>
+<tr>
+<td>目标</td>
+<td>Next-token、扩散、对比或混合损失</td>
+<td>一个目标对所有输出模态都最优</td>
+</tr>
+<tr>
+<td>交互与路由</td>
+<td>共享注意力、掩码、模态路径、专家</td>
+<td>所有信息在每一层、每个时刻都能互相交互</td>
+</tr>
+</tbody>
+</table></div>
+<p>GPT-4 报告确认了多模态能力，却明确限制架构披露；GPT-4o 系统卡给出了更强的训练主张：文本、视觉与音频在同一神经网络中端到端训练。但这仍未揭示每个 tokenizer、内部路径或损失项。<sup class="citation" id="cite-gpt4-1"><a href="#ref-gpt4" aria-label="参考文献 1: GPT-4 Technical Report">[1]</a></sup> <sup class="citation" id="cite-gpt4o-1"><a href="#ref-gpt4o" aria-label="参考文献 2: GPT-4o System Card">[2]</a></sup></p>
+<p>Gemini 初代报告描述原生多模态训练，Gemini 1.5 加入稀疏 MoE 与长上下文，Gemini 2.5 则把明确的推理与 agentic 后训练引入家族。Gemini 3 Pro 模型卡继续描述稀疏 MoE 与多模态输入，同时明确输出为文本。这些文档支持训练与能力的演进，不支持重建未公开内部结构。<sup class="citation" id="cite-gemini1-1"><a href="#ref-gemini1" aria-label="参考文献 3: Gemini: A Family of Highly Capable Multimodal Models">[3]</a></sup> <sup class="citation" id="cite-gemini15-1"><a href="#ref-gemini15" aria-label="参考文献 4: Gemini 1.5: Unlocking multimodal understanding across millions of tokens of context">[4]</a></sup> <sup class="citation" id="cite-gemini25-1"><a href="#ref-gemini25" aria-label="参考文献 5: Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities">[5]</a></sup> <sup class="citation" id="cite-gemini3-1"><a href="#ref-gemini3" aria-label="参考文献 6: Gemini 3 Pro Model Card">[6]</a></sup></p>
+<p>“API 能收图片”描述输入支持，“从头联合训练”描述训练方式。图像生成能力仍需要 model card 中的单独证据。</p>
+<h2 id="representation">表示决定什么信息还能找回来</h2>
+<p>表示是瓶颈。如果某个视觉细节在缩放或 tokenization 时就消失了，语言骨干再多想也无法可靠恢复。同理，把音频立刻转成文本，可能丢掉任务需要的时间、重叠语音、语调或非语音事件。</p>
+<p>使用离散图像 token 时，文本与图像可以进入同一自回归序列。Chameleon 在这条路上展示混合模态早期融合，也描述了 query/key normalization、z-loss 等稳定性工作。共享序列不会自动消除 token 频率、logit 尺度与信息密度的差异。<sup class="citation" id="cite-chameleon-1"><a href="#ref-chameleon" aria-label="参考文献 7: Chameleon: Mixed-Modal Early-Fusion Foundation Models">[7]</a></sup></p>
+<p>连续视觉特征保留的是另一组性质。专用编码器可以产生特征，再将其投影到共享模型。编码器被冻结、后期对齐，还是联合学习，是另一项选择。架构图里有一个“vision encoder”方框，不足以推断训练历史。</p>
+<section class="experiment" data-demo="fusion" aria-labelledby="fusion-title">
+<span class="evidence-label">设计空间</span>
+<h3 id="fusion-title">「统一」究竟发生在哪一层？</h3>
+<p class="experiment-intro">切换三种设计，看哪些部分共享。它们都是概念示意，不对应某家未公开的内部实现。</p>
+<div class="fusion-tabs" role="tablist" aria-label="多模态架构示意"><button role="tab" id="fusion-tab-adapter" aria-controls="fusion-panel" aria-selected="true" data-mode="adapter" type="button">表示接入</button><button role="tab" id="fusion-tab-tokens" aria-controls="fusion-panel" aria-selected="false" tabindex="-1" data-mode="tokens" type="button">离散 token 统一</button><button role="tab" id="fusion-tab-objectives" aria-controls="fusion-panel" aria-selected="false" tabindex="-1" data-mode="objectives" type="button">共享骨干，保留目标</button></div>
+<div id="fusion-panel" role="tabpanel" tabindex="0" aria-labelledby="fusion-tab-adapter"><div class="fusion-path" aria-hidden="true"><span data-part="input">图像编码器</span><b>→</b><span data-part="core">投影 + 语言模型</span><b>→</b><span data-part="output">文本</span></div><p class="fusion-detail" data-result="detail">视觉表示进入语言模型后参与推理。是否原生联合训练，需要查看训练阶段；有编码器并不意味着没有端到端训练。仅有图像输入，也不能推出模型能够生成图像。</p></div>
+<p class="experiment-footnote">Chameleon 展示离散 token 的早期融合；Transfusion 展示共享骨干下的语言建模与扩散目标；Janus-Pro 展示理解与生成可保留不同视觉编码路径。不存在仅凭一张框图就能确定的全局最优设计。</p>
+</section>
+
+<p>视觉理解常需要不变性：光照、纹理改变，物体身份仍应不变。但生成任务可能恰恰需要还原这些细节。为识别而丢掉细节的表示，可能不是重建的好接口。</p>
+<p>Janus-Pro 将理解与生成的视觉编码分开，同时共享自回归 Transformer。这说明<strong>理解与生成可以共享 Transformer，同时保留各自的视觉编码</strong>。<sup class="citation" id="cite-januspro-1"><a href="#ref-januspro" aria-label="参考文献 8: Janus-Pro: Unified Multimodal Understanding and Generation with Data and Model Scaling">[8]</a></sup></p>
+<h2 id="objectives">同一个骨干，可以容纳不同目标</h2>
+<p>共享 Transformer 不要求每种模态服从相同的输出分布。文本天然适合离散类别序列，图像则可通过连续 latent 与去噪过程建模。Transfusion 在同一骨干中结合 next-token 语言建模与图像扩散，并为模态设置相应注意力结构。<sup class="citation" id="cite-transfusion-1"><a href="#ref-transfusion" aria-label="参考文献 9: Transfusion: Predict the Next Token and Diffuse Images with One Multi-Modal Model">[9]</a></sup></p>
+<p>多任务目标可以概念性地写成：</p>
+<div class="math-block">\mathcal L=\lambda_t\mathcal L_{\mathrm{text}}
++\lambda_v\mathcal L_{\mathrm{vision}}
++\lambda_a\mathcal L_{\mathrm{audio}}.</div>
+
+<p>这个式子只是多任务 loss 的简化写法，并不对应所有被引用模型的实际实现。仅看权重也不足以描述平衡：数据采样、token 数量、损失归一化、图像分辨率和序列打包，都会影响抵达共享参数的梯度。</p>
+<p>若 <code>gt</code> 与 <code>gv</code> 分别为共享参数上的文本与视觉梯度，一个有用的局部诊断量是：</p>
+<div class="math-block">\rho=\frac{g_t^\top g_v}{\lVert g_t\rVert\lVert g_v\rVert}.</div>
+
+<p>梯度非零时，负对齐表示两个损失在局部偏好相反的更新方向。它不证明全局不可兼容，因为关系会随层与阶段变化；但它解释了为什么“多混些图片 token”可能损害部分能力，需要认真安排训练。</p>
+<p>梯度之间的相互作用有助于解释这些架构选择：任务之间存在正迁移时，共享参数有帮助；其他地方，独立 encoder 或输出头可以保留信息、减少干扰。因此，去掉独立通路需要验证共享收益能否覆盖信息损失和任务干扰。</p>
+<h2 id="training-stages">联合训练从哪个阶段开始</h2>
+<p>ERNIE 4.5 描述异构 MoE 与分阶段路径：先纯文本、再纯视觉、最后联合训练。路由约束与 token 平衡措施用于处理不同模态负载的相互作用。因此，统一模型也可以先分别训练各模态，再进行联合训练。<sup class="citation" id="cite-ernie45-1"><a href="#ref-ernie45" aria-label="参考文献 10: ERNIE 4.5 Technical Report">[10]</a></sup></p>
+<p>Kimi K3 则采用另一种训练方式。其 MoonViT-V2 视觉编码器从头与模型一起按 next-token 目标训练，通过 projector 进入共享空间；报告强调避免后期对齐阶段。编码器的存在并不否定原生训练主张。<sup class="citation" id="cite-kimi3-1"><a href="#ref-kimi3" aria-label="参考文献 11: Kimi K3 Technical Report">[11]</a></sup></p>
+<p>Meta 的路径也需要按代际分别阅读。Llama 3 描述稠密文本骨干与多模态扩展；Llama 4 模型卡描述早期融合 MoE，图像与文本输入、文本与代码输出。Muse Spark 发布文介绍多模态感知与推理；Muse Spark Open 指南明确内置感知编码器、稀疏 MoE 骨干，以及文本、图像、音频、视频输入和文本输出。这些设计和披露不同，不能用“Meta 的多模态模型”一个词互换。<sup class="citation" id="cite-meta-llama3-1"><a href="#ref-meta-llama3" aria-label="参考文献 12: The Llama 3 Herd of Models">[12]</a></sup> <sup class="citation" id="cite-meta-llama4-1"><a href="#ref-meta-llama4" aria-label="参考文献 13: Llama 4 Model Card">[13]</a></sup> <sup class="citation" id="cite-muse-spark-1"><a href="#ref-muse-spark" aria-label="参考文献 14: Introducing Muse Spark: MSL’s First Model, Purpose-Built to Prioritize People">[14]</a></sup> <sup class="citation" id="cite-muse-open-1"><a href="#ref-muse-open" aria-label="参考文献 15: Muse Spark Open — Meta OSS Cookbook">[15]</a></sup></p>
+<p>这组比较给出了比“原生还是外挂”更好的检查顺序：跨模态梯度从何时开始，哪些组件被冻结，哪些目标在当时生效，最终部署又是否保留了同样路径？</p>
+<h2 id="routing">稀疏专家不会自动解决平衡</h2>
+<p>MoE 通过只激活部分专家，将一部分参数容量与逐 token 算术量解耦。它不会让所有资源成本消失：总权重仍需存储或移动，token 仍会竞争专家容量，路由也会与模态不平衡相互作用。</p>
+<p>一张高分辨率图片可能贡献远多于一句指令的 token。若路由主要受 token 频率支配，负载均衡规则即使数值上满足，也可能亏待稀少却重要的跨模态交互。合理的均衡单位可能依赖任务、模态、token 成本与融合位置，而不只是每个专家接收的 token 数。</p>
+<p>ERNIE 5.5 Flash Base 的架构概述将注意力改动、latent MoE 与 Multi-Router 结合。相关 Multi-View MoE 论文既研究多个 router 的专家选择，也研究路由条件化的专家输入。不能把整篇论文的全部方法，自动归给每个只提到 Multi-Router 子模块的模型。<sup class="citation" id="cite-ernie55-1"><a href="#ref-ernie55" aria-label="参考文献 16: ERNIE 5.5 Flash Base">[16]</a></sup> <sup class="citation" id="cite-ernie-multi-router-1"><a href="#ref-ernie-multi-router" aria-label="参考文献 17: Multi-View MoE: Letting Every Router Shape Expert Computation">[17]</a></sup></p>
+<p>MiniMax Sparse Attention 从注意力侧说明类似系统问题：块选择与高效内核必须一起设计。架构图上“很稀疏”，不足以证明墙钟时间节省。面对很长的多模态流，数据布局与选择器粒度也成为可用模型容量的一部分。<sup class="citation" id="cite-minimax-sparse-1"><a href="#ref-minimax-sparse" aria-label="参考文献 18: MiniMax Sparse Attention">[18]</a></sup></p>
+<h2 id="temporal-grounding">视频、音频与动作的时间对齐</h2>
+<p>视频模型可能识别了采样帧里的每个物体，却漏掉两帧之间发生的事；音频模型可能转录了每个字，却把指令对应到错误时刻。对具身 agent，动作必须依赖正确状态，仅仅识别出事件还不够。</p>
+<p>设想一段演示：手把杯子放下，语音说“移动另一个”，摄像头随后转向。任务要求保留身份、时间对齐与“另一个”的指代。更好的静态图像识别，本身无法解决这些依赖。</p>
+<p>多模态流程中因此存在多个时钟：传感器采样、编码器分块、上下文位置、工具延迟与动作执行。降采样降低成本，却可能丢掉短暂接触事件；大块处理提高吞吐，却延迟反应。统一骨干仍可能继承上游处理产生的接口错误。</p>
+<p>时间敏感性可以通过以下实验检查：在确实依赖时间的任务上扰动时间戳和对齐关系。如果打乱帧序以后分数不变，benchmark 中存在捷径是一种可能解释。这样的结果，还不足以判断某个私有模型究竟有没有正确表示时间。</p>
+<h2 id="recent-sharing">理解与生成共享表示时的细节损失</h2>
+<p>理解与生成共用模型时，保留细节的问题尤其具体。识别往往受益于丢掉一部分变化，重建却可能恰好要把这部分变化找回来。</p>
+<p>2026 年 11 月的 HiUni 预印本，让理解与生成共享语言对齐的视觉编码器及稠密骨干，同时加入输出侧像素扩散头和轻量空间细节通路。增加这条通路的原因是：善于语义抽象的表示，可能丢掉图像合成所需的细节。因此，大量共享参数，不意味着每个中间表示都应相同，或受到相同程度的压缩。<sup class="citation" id="cite-hiuni-2026-1"><a href="#ref-hiuni-2026" aria-label="参考文献 19: HiUni: Harmonizing Understanding and Generation in Shared Visual Space">[19]</a></sup></p>
+<p>另一项 11 月工作 <em>Second-Look Prompting</em> 追问因果 token 顺序使模型看不到什么。重复一遍图像与问题，可以让后面的视觉位置关注前面的完整问题。研究还设置了空白图与仅重复文本的对照：即使没有增加与任务有关的像素，新增视觉位置也可能有帮助。因此，这类多模态收益未必来自感知改善；部分收益可能来自 <strong>输入位置上的额外计算</strong>。<sup class="citation" id="cite-second-look-2026-1"><a href="#ref-second-look-2026" aria-label="参考文献 20: Replay Before You Reply: Second-LookPrompting for Unified Multimodal Encoding">[20]</a></sup></p>
+<p>假设文档模型把图像 token 翻倍后提分，至少需要区分三种解释：小字看清了、计算变多了、输入顺序更合适了。更高分辨率、重复相同证据，以及成本对齐的控制组，可以帮忙拆开这三项。如果三者收益相同，这组比较就没有单独识别出视觉感知能力的改进。</p>
+<p>控制信息保留、计算和数据以后仍然存在的跨任务增益，可以作为参数共享有效的证据。独立通路也需要比较多保留的信息与增加的成本。这样才能直接测量共享边界的作用。</p>
+<h2 id="serving-contract">流式推理中的时间对齐与取消处理</h2>
+<p>共享权重，不意味着共享服务瓶颈。vLLM 的 11 月编码／预填充／解码报告，把媒体编码与语言模型工作拆开，以便独立扩缩容；仅元数据路径通过 embedding 引用携带布局与身份信息，避免重复媒体预处理。正确性还包括把正确的 embedding 对应到正确图像网格或视频帧，光是高效搬运张量并不够。<sup class="citation" id="cite-vllm-epd-2026-1"><a href="#ref-vllm-epd-2026" aria-label="参考文献 21: Encoder Disaggregation in vLLM: Scaling Multimodal Serving with EPD">[21]</a></sup></p>
+<p>用一条假设的串行流水线算账：编码 300 ms、预填充 200 ms、解码 500 ms。解码减半只节省 250 ms，并不是整条一秒请求减半；视频摄入让编码耗时翻倍后，瓶颈又会移动。这个算术例子忽略重叠与排队，但足以说明，单个 tokens/s 指标描述不了多模态产品。</p>
+<p>流式交互还需要处理打断。用户在语音回答一半时打断：他实际听到了哪些内容？回答依据的是哪一帧？已取消的生成是否仍会触发工具动作？SGLang 的 10 月运行时讨论区分原生全双工、回合式和级联系统，再把生命周期与取消交给持久会话协调。原生感知／生成模型同样必须遵守这套约定。<sup class="citation" id="cite-sglang-omni-2026-1"><a href="#ref-sglang-omni-2026" aria-label="参考文献 22: Unified Runtime for Full-Duplex Interactive Intelligence with SGLang Omni">[22]</a></sup></p>
+<p>交互系统的对照实验可以在同一音视频任务中加入打断、时间戳偏移，以及晚到的矛盾证据。固定实际感知到的媒体和延迟预算，再比较最终动作、恢复过程和“用户实际听到了什么”的记录。级联系统可能更会处理状态转换，统一模型可能更会利用联合状态；无论哪边赢，都应该能定位到一项具体设计。</p>
+<h2 id="evaluation">消融实验的设计</h2>
+<p>输入侧的消融可以逐个移除或改变证据来源：纯文本、纯图像、打乱图文配对、错配音频、改变帧序、降低分辨率。干预之后，任务定义还得说得清。否则分数下降，可能只是因为问题被意外改成了不可回答。</p>
+<p>要寻找交互收益：两种模态放在一起，是否消除了任何一种单独都无法消除的歧义？如果字幕已经泄露答案，或图像只是装饰性相关项，高于 text-only 的分数也不够。反过来，视觉输入可能只在少量但重要任务上不可或缺，总平均也会掩盖价值。</p>
+<p>理解与生成应先分别评测，再按需要联合评测。能描述图表，不代表能生成忠实图表；能生成漂亮图片，也不代表能保持指定数量和空间关系。要检查实际输出的可验证属性，而不是仅依赖另一个模型的审美偏好。</p>
+<p>部署比较还应报告模态预算：图像分辨率、采样帧数、音频时长、tokenization、时延与工具权限。增加输入时长或采样密度会增加计算，比较时也要计入。</p>
+<p>早期融合、混合目标、专用 encoder、分阶段训练和稀疏路由，将共享边界放在不同位置。比较这些设计，需要测量输入信息保留、跨任务迁移、任务干扰和推理成本。“原生”这一标签本身并不决定这些指标的结果。</p><section class="references" aria-labelledby="references"><h2 id="references">参考文献</h2><ol><li id="ref-gpt4"><a class="ref-title" href="https://arxiv.org/html/2303.08774v6">GPT-4 Technical Report</a> · 2023 <a class="ref-back" href="#cite-gpt4-1" aria-label="返回正文引用 1.1">↩</a></li><li id="ref-gpt4o"><a class="ref-title" href="https://arxiv.org/html/2410.21276v1">GPT-4o System Card</a> · 2024 <a class="ref-back" href="#cite-gpt4o-1" aria-label="返回正文引用 2.1">↩</a></li><li id="ref-gemini1"><a class="ref-title" href="https://arxiv.org/html/2312.11805v5">Gemini: A Family of Highly Capable Multimodal Models</a> · 2023 <a class="ref-back" href="#cite-gemini1-1" aria-label="返回正文引用 3.1">↩</a></li><li id="ref-gemini15"><a class="ref-title" href="https://arxiv.org/html/2403.05530v5">Gemini 1.5: Unlocking multimodal understanding across millions of tokens of context</a> · 2024 <a class="ref-back" href="#cite-gemini15-1" aria-label="返回正文引用 4.1">↩</a></li><li id="ref-gemini25"><a class="ref-title" href="https://arxiv.org/html/2507.06261v1">Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities</a> · 2025 <a class="ref-back" href="#cite-gemini25-1" aria-label="返回正文引用 5.1">↩</a></li><li id="ref-gemini3"><a class="ref-title" href="https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-Pro-Model-Card.pdf">Gemini 3 Pro Model Card</a> · 2025 / updated 2026 <a class="ref-back" href="#cite-gemini3-1" aria-label="返回正文引用 6.1">↩</a></li><li id="ref-chameleon"><a class="ref-title" href="https://arxiv.org/html/2405.09818v1">Chameleon: Mixed-Modal Early-Fusion Foundation Models</a> · 2024 <a class="ref-back" href="#cite-chameleon-1" aria-label="返回正文引用 7.1">↩</a></li><li id="ref-januspro"><a class="ref-title" href="https://arxiv.org/html/2501.17811v1">Janus-Pro: Unified Multimodal Understanding and Generation with Data and Model Scaling</a> · 2025 <a class="ref-back" href="#cite-januspro-1" aria-label="返回正文引用 8.1">↩</a></li><li id="ref-transfusion"><a class="ref-title" href="https://arxiv.org/html/2408.11039v1">Transfusion: Predict the Next Token and Diffuse Images with One Multi-Modal Model</a> · 2024 <a class="ref-back" href="#cite-transfusion-1" aria-label="返回正文引用 9.1">↩</a></li><li id="ref-ernie45"><a class="ref-title" href="https://raw.githubusercontent.com/PaddlePaddle/ERNIE/release/v1.5/docs/ERNIE_4_5_Technical_Report.pdf">ERNIE 4.5 Technical Report</a> · 2025 <a class="ref-back" href="#cite-ernie45-1" aria-label="返回正文引用 10.1">↩</a></li><li id="ref-kimi3"><a class="ref-title" href="https://arxiv.org/html/2607.24653v1">Kimi K3 Technical Report</a> · 2026 <a class="ref-back" href="#cite-kimi3-1" aria-label="返回正文引用 11.1">↩</a></li><li id="ref-meta-llama3"><a class="ref-title" href="https://arxiv.org/html/2407.21783v3">The Llama 3 Herd of Models</a> · 2024 <a class="ref-back" href="#cite-meta-llama3-1" aria-label="返回正文引用 12.1">↩</a></li><li id="ref-meta-llama4"><a class="ref-title" href="https://github.com/meta-llama/llama-models/blob/main/models/llama4/MODEL_CARD.md">Llama 4 Model Card</a> · 2025 <a class="ref-back" href="#cite-meta-llama4-1" aria-label="返回正文引用 13.1">↩</a></li><li id="ref-muse-spark"><a class="ref-title" href="https://about.fb.com/news/2026/04/introducing-muse-spark-meta-superintelligence-labs/">Introducing Muse Spark: MSL’s First Model, Purpose-Built to Prioritize People</a> · 2026 <a class="ref-back" href="#cite-muse-spark-1" aria-label="返回正文引用 14.1">↩</a></li><li id="ref-muse-open"><a class="ref-title" href="https://github.com/meta-models/meta-oss-cookbook/tree/main/muse-spark">Muse Spark Open — Meta OSS Cookbook</a> · 2026 <a class="ref-back" href="#cite-muse-open-1" aria-label="返回正文引用 15.1">↩</a></li><li id="ref-ernie55"><a class="ref-title" href="https://ernie.baidu.com/release/ernie-5-5-flash-base/">ERNIE 5.5 Flash Base</a> · 2026 <a class="ref-back" href="#cite-ernie55-1" aria-label="返回正文引用 16.1">↩</a></li><li id="ref-ernie-multi-router"><a class="ref-title" href="https://arxiv.org/html/2610.40577v1">Multi-View MoE: Letting Every Router Shape Expert Computation</a> · 2026 <a class="ref-back" href="#cite-ernie-multi-router-1" aria-label="返回正文引用 17.1">↩</a></li><li id="ref-minimax-sparse"><a class="ref-title" href="https://arxiv.org/html/2606.13392v1">MiniMax Sparse Attention</a> · 2026 <a class="ref-back" href="#cite-minimax-sparse-1" aria-label="返回正文引用 18.1">↩</a></li><li id="ref-hiuni-2026"><a class="ref-title" href="https://arxiv.org/html/2611.26107v1">HiUni: Harmonizing Understanding and Generation in Shared Visual Space</a> · 2026 <a class="ref-back" href="#cite-hiuni-2026-1" aria-label="返回正文引用 19.1">↩</a></li><li id="ref-second-look-2026"><a class="ref-title" href="https://arxiv.org/html/2611.30909v1">Replay Before You Reply: Second-LookPrompting for Unified Multimodal Encoding</a> · 2026 <a class="ref-back" href="#cite-second-look-2026-1" aria-label="返回正文引用 20.1">↩</a></li><li id="ref-vllm-epd-2026"><a class="ref-title" href="https://blog.vllm.ai/blog/2026-11-11-encoder-disaggregation-epd">Encoder Disaggregation in vLLM: Scaling Multimodal Serving with EPD</a> · 2026 <a class="ref-back" href="#cite-vllm-epd-2026-1" aria-label="返回正文引用 21.1">↩</a></li><li id="ref-sglang-omni-2026"><a class="ref-title" href="https://www.sglang.ai/blog/omni-interactive-runtime">Unified Runtime for Full-Duplex Interactive Intelligence with SGLang Omni</a> · 2026 <a class="ref-back" href="#cite-sglang-omni-2026-1" aria-label="返回正文引用 22.1">↩</a></li></ol></section><nav class="article-end" aria-label="更多文章"><a href="test-time-compute.zh.html"><small>上一篇</small>Test-Time Compute：搜索、验证与预算分配</a><a href="context-and-memory.zh.html"><small>下一篇</small>长上下文与 Agent 记忆</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.zh.xml">RSS</a></footer></body></html>

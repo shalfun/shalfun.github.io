@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>稀疏注意力：训练与推理成本 · Shalfun</title><meta name="description" content="Attention kernel 快 8 倍，整个模型可能只快 1.37 倍。筛选、反向、KV 常驻和通信，会决定最后还能省下多少。"><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/sparse-attention-cost.zh.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/sparse-attention-cost.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/sparse-attention-cost.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/sparse-attention-cost.html"><meta property="og:locale" content="zh_CN"><meta property="og:title" content="稀疏注意力：训练与推理成本"><meta property="og:description" content="Attention kernel 快 8 倍，整个模型可能只快 1.37 倍。筛选、反向、KV 常驻和通信，会决定最后还能省下多少。"><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/sparse-attention-cost.zh.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/sparse-attention-cost.zh.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.zh.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/compute-models.js"></script><script defer src="assets/compute-widgets.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "稀疏注意力：训练与推理成本", "description": "Attention kernel 快 8 倍，整个模型可能只快 1.37 倍。筛选、反向、KV 常驻和通信，会决定最后还能省下多少。", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "zh-CN", "mainEntityOfPage": "https://shalfun.github.io/blog/sparse-attention-cost.zh.html", "image": "https://shalfun.github.io/blog/assets/covers/sparse-attention-cost.zh.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">跳到正文</a>
+<nav class="navbar" aria-label="主导航"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog-zh" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog-zh">← Blog</a><nav class="language-switch" aria-label="阅读语言"><a href="sparse-attention-cost.html" lang="en" hreflang="en">EN</a><a href="sparse-attention-cost.zh.html" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a></nav></div>
+<header class="article-header"><h1>稀疏注意力：训练与推理成本</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Native Sparse Attention 论文发布">主题日期 <time class="article-date" datetime="2025-02-16">2025.02.16</time></span><span class="article-updated">更新 <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="目录"><p>目录</p><div class="toc">
+<ul>
+<li><a href="#taxonomy">各类设计分别减少哪些开销</a></li>
+<li><a href="#flops">一个把上下文算进去的 FLOP 模型</a></li>
+<li><a href="#state">计算量、KV 读取量与常驻显存</a></li>
+<li><a href="#methods">三类稀疏注意力及其训练成本</a></li>
+<li><a href="#selector">当 selector 自己变成大头</a></li>
+<li><a href="#linear">Linear Attention 的状态大小与信息保留</a></li>
+<li><a href="#distributed">Context Parallel 下的稀疏通信</a></li>
+<li><a href="#amdahl">用 Amdahl 定律估算端到端加速</a></li>
+<li><a href="#practice">稀疏方案的选择与评测</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">回到顶部 ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>目录</summary><div class="toc">
+<ul>
+<li><a href="#taxonomy">各类设计分别减少哪些开销</a></li>
+<li><a href="#flops">一个把上下文算进去的 FLOP 模型</a></li>
+<li><a href="#state">计算量、KV 读取量与常驻显存</a></li>
+<li><a href="#methods">三类稀疏注意力及其训练成本</a></li>
+<li><a href="#selector">当 selector 自己变成大头</a></li>
+<li><a href="#linear">Linear Attention 的状态大小与信息保留</a></li>
+<li><a href="#distributed">Context Parallel 下的稀疏通信</a></li>
+<li><a href="#amdahl">用 Amdahl 定律估算端到端加速</a></li>
+<li><a href="#practice">稀疏方案的选择与评测</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/sparse-attention-cost.zh.svg" alt="Dense attention 网格变成 block sparse，同时单独保留选择、状态存储与通信成本。" width="800" height="420"></figure>
+<p>假设 attention kernel 加速八倍，整个模型可能只加速 <strong>1.37×</strong>。计算条件是：原先 attention 占总时间 40%，selector 与搬运又新增相当于原总耗时 8% 的开销。即使没有新增开销，整体也只有 1.51×。</p>
+<p>评估稀疏注意力，需要同时检查这项端到端成本和任务质量。即使 kernel 正确实现了指定算法，访问模式仍可能漏掉任务需要的证据。</p>
+<p>下面的成本模型包括算术、状态驻留、selection、backward 和通信。<a href="model-architecture.zh.html">架构综述</a>先拆了大的资源类别，这篇把 sparsity 到实际成本的转换算得更具体。</p>
+<h2 id="taxonomy">各类设计分别减少哪些开销</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>设计</th>
+<th>主要节省</th>
+<th>不会自动下降的部分</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FlashAttention</td>
+<td>通过分块精确计算减少 HBM 读写和 attention matrix 临时存储</td>
+<td>允许的 query–key 交互数量</td>
+</tr>
+<tr>
+<td>GQA / MQA</td>
+<td>KV head 数及相关状态、带宽</td>
+<td>Query head 数，以及访问的历史位置</td>
+</tr>
+<tr>
+<td>MLA</td>
+<td>每个 token 的缓存表示；位置相关分量需另算</td>
+<td>搜索的历史位置数</td>
+</tr>
+<tr>
+<td>Sparse token/block attention</td>
+<td>对所选位置执行昂贵 attention 的成本</td>
+<td>完整 KV、selector 和通信</td>
+</tr>
+<tr>
+<td>Sliding-window / hybrid attention</td>
+<td>窗口层访问或保留的历史</td>
+<td>Global layers 和长距离信息需求</td>
+</tr>
+<tr>
+<td>Linear / recurrent attention</td>
+<td>用有限状态表示序列历史</td>
+<td>状态矩阵维度、混合结构的 global cache、信息损失</td>
+</tr>
+<tr>
+<td>Quantization</td>
+<td>Weight/state 的字节数，以及硬件支持的低精度计算</td>
+<td>Attention 连接模式</td>
+</tr>
+<tr>
+<td>MoE</td>
+<td>每 token 激活的专家计算</td>
+<td>所有常驻专家权重与 all-to-all</td>
+</tr>
+</tbody>
+</table></div>
+<p>FlashAttention 在算法意义上计算精确的 dense attention，允许通常的浮点数值差异。它通过 tiling 和 online softmax，避免在 HBM 中显式存下完整 score matrix；dense attention 的算术复杂度仍随序列长度二次增长。其 block-sparse 扩展是另一种近似。FlashAttention-3 又利用异步调度和低精度来提高 Hopper 执行效率，比较时必须保留精度条件。<sup class="citation" id="cite-flashattention-1"><a href="#ref-flashattention" aria-label="参考文献 1: FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness">[1]</a></sup> <sup class="citation" id="cite-flashattention3-1"><a href="#ref-flashattention3" aria-label="参考文献 2: FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision">[2]</a></sup></p>
+<p>GQA 让多个 query heads 共享 KV heads，并没有减少历史 token。MLA 压缩的是状态的另一个维度。模型可以把这些设计与稀疏访问组合，但机制和收益要分开计算。<sup class="citation" id="cite-gqa-1"><a href="#ref-gqa" aria-label="参考文献 3: GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints">[3]</a></sup> <sup class="citation" id="cite-deepseek-v2-1"><a href="#ref-deepseek-v2" aria-label="参考文献 4: DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model">[4]</a></sup></p>
+<p>这里还要避开硬件规格的误读：NVIDIA <strong>2:4 structured sparsity</strong> 对应的 Tensor Core 峰值，不是 sparse attention 可以自动使用的峰值。跳过 attention blocks，不代表模型中所有矩阵乘法都满足那种结构化格式。</p>
+<h2 id="flops">一个把上下文算进去的 FLOP 模型</h2>
+<p>令 <code>N</code> 为常见参数乘法估算涉及的 dense 参数量，<code>L</code> 为层数，<code>d</code> 为 query heads 的总宽度，<code>S</code> 为序列长度。一次 multiply-add 计两个 FLOPs。用 <code>E</code> 表示允许计算的 query–key 位置对，forward 可近似为：</p>
+<div class="math-block">F_{\mathrm{prefill}}\approx 2NS+4Ld|E|.</div>
+
+<p>第二项是 QK 与 attention–V 矩阵乘法，假设 key/value head 宽度相同。完整 causal attention 有 <code>|E| = S(S+1)/2</code> 个位置对，非 causal 的完整方阵有 <code>S²</code> 个。Projection 与 MLP 归入参数项；softmax、normalization、routing、logits 和实现细节还需另外处理。</p>
+<p>Context 为 <code>S</code> 时，dense decode 每个新 token 的近似计算为：</p>
+<div class="math-block">F_{\mathrm{decode/token}}\approx 2N+4LdS.</div>
+
+<p>稀疏设计把昂贵的 <code>S</code> 次交互替换成所选预算 <code>k</code>，但也引入 selector，以及可能的 compression/window 分支：</p>
+<div class="math-block">F_{\mathrm{sparse/token}}\approx 2N+4Ldk
++F_{\mathrm{select}}+F_{\mathrm{other\ branches}}.</div>
+
+<p>如果 selector 仍给所有历史 index entries 打分，它自己的 scan 还是随 <code>S</code> 增长。因此，“固定 top-k”不能推出 decode 总成本恒定。</p>
+<p>把 <code>D</code> 个训练 tokens 打包为长度 <code>S</code> 的序列，forward 加 backward 可以粗略写成：</p>
+<div class="math-block">C_{\mathrm{train}}\approx 6ND+
+12Ld\,\frac{D}{S}|E|.</div>
+
+<p>从 forward 到训练使用三倍系数，是针对矩阵操作的近似，不是完整 profiler。Activation recomputation、optimizer、padding、负载不均衡和通信还会增加实际工作或耗时。长上下文下，<strong>只用 6ND</strong> 可能明显乐观。MoE 或 looped network 则应该代入实际执行的计算，而不是直接把 checkpoint 总参数量塞进 dense 公式。</p>
+<p>这个 context 项说明，稀疏方法的选择依赖目标模型的 workload profile。短上下文可能主要耗在 MLP 和 projection；长上下文，尤其 MoE 已经减少 active MLP 工作以后，同一项 attention 优化就可能重要得多。</p>
+<h2 id="state">计算量、KV 读取量与常驻显存</h2>
+<p>对于传统、K/V 等宽的 head 设计，所有 active requests 的原始 KV 存储近似为：</p>
+<div class="math-block">M_{\mathrm{KV}}=2bLh_{\mathrm{KV}}d_h\sum_i S_i.</div>
+
+<p><code>b</code> 是每个缓存元素的字节数。这里是 sharding、replication、fragmentation 和 metadata 之前的总状态；MLA 不能直接套这个式子，recurrent/hybrid layer 也要另加自身状态。</p>
+<p>假设 <strong>80 层、8 个 KV heads、head dimension 128、BF16 KV、32,768 tokens</strong>，单请求需要 <strong>10 GiB 原始 KV</strong>，32 个这样的请求就是 <strong>320 GiB</strong>。即使一次 attention 只选 2,048 个位置，下一个 query 仍可能需要其他任何位置。保留完整 cache、每次只读一部分，降低的是流量，不是这 320 GiB 的驻留需求。</p>
+<p>Eviction 改变保留策略，compression 改变表示，offload 改变存放位置。它们都可能降低 serving GPU 显存占用，但对应不同的质量或搬运代价。PagedAttention 主要减少分配浪费并支持共享，不会消除 cache 所承载的信息本身。<sup class="citation" id="cite-pagedattention-1"><a href="#ref-pagedattention" aria-label="参考文献 5: Efficient Memory Management for Large Language Model Serving with PagedAttention">[5]</a></sup></p>
+<p>同样，<a href="looped-transformers.zh.html#cache">Looped Transformer</a> 共享权重也不能推出共享 KV：相同投影权重作用于不同状态，仍会产生不同 keys 和 values。</p>
+<h2 id="methods">三类稀疏注意力及其训练成本</h2>
+<p><strong>Post-hoc prefill sparsity。</strong> MInference 为 attention heads 选择模式家族，再在运行时构建稀疏索引；FlexPrefill 根据当前输入和 head 调整模式与预算。它们瞄准长 prompt 的 prefill 瓶颈，不要求重新预训练整个模型。但其收益不能自动延伸到 decode、backward，更不能反算成已经完成的预训练成本节省。<sup class="citation" id="cite-minference-1"><a href="#ref-minference" aria-label="参考文献 6: MInference 1.0: Accelerating Pre-filling for Long-Context LLMs via Dynamic Sparse Attention">[6]</a></sup> <sup class="citation" id="cite-flexprefill-1"><a href="#ref-flexprefill" aria-label="参考文献 7: FlexPrefill: A Context-Aware Sparse Attention Mechanism for Efficient Long-Sequence Inference">[7]</a></sup></p>
+<p><strong>在已有模型上学习 selector。</strong> SeerAttention 用 attention 派生的监督来训练 block gate，让 sparsity 更依赖数据。但 teacher 计算和 gate 训练也是投资。论文的 90% sparsity 与 5.67× 数字，属于指定长上下文配置的 attention kernel 对比，不是整个模型在所有场景下都快这么多。<sup class="citation" id="cite-seerattention-1"><a href="#ref-seerattention" aria-label="参考文献 8: SeerAttention: Learning Intrinsic SparseAttention in Your LLMs">[8]</a></sup></p>
+<p><strong>Native sparse training。</strong> NSA 组合压缩后的全局信息、选中的细粒度 blocks 和 local window，并一起设计算法与 backward kernel。Local path 保留附近信息，compression 提供全局覆盖，selection 把精细 attention 花在部分 blocks 上。所以实际访问预算不能只算 <code>top-k blocks × block size</code>。<sup class="citation" id="cite-nsa-1"><a href="#ref-nsa" aria-label="参考文献 9: Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse Attention">[9]</a></sup></p>
+<p>NSA 报告中的几个数字对应不同测量口径：</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="对照表，可横向滚动"><table>
+<thead>
+<tr>
+<th>论文数字</th>
+<th>实际范围</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>64K 下 forward 最高 9.0×、backward 最高 6.0×</td>
+<td>所述 A100 环境中，Triton attention kernel 对 Triton FlashAttention-2 的比较</td>
+</tr>
+<tr>
+<td>Decode memory 表中的 64K、11.6×</td>
+<td><strong>按等效 token 访问量推算的预期比值</strong>：65,536 / 5,632</td>
+</tr>
+<tr>
+<td>模型比较中更高的平均 benchmark 分数</td>
+<td>特定 27B 总参数、3B 激活参数的 MoE recipe 与评测集</td>
+</tr>
+</tbody>
+</table></div>
+<p>11.6× 是 token 访问量减少的估计，并非实测吞吐倍数。质量对照也需要同时报告参数量、数据和优化预算。</p>
+<p>DeepSeek DSA 是另一种设计点：相对便宜的 indexer，为更贵的 attention 选择历史位置。MLA 的压缩表示与 DSA 的稀疏访问改的是不同成本。MiniMax Sparse Attention 也把选择粒度和硬件执行纳入核心设计。这些报告提供了可核对的机制；不能因为 closed model 的能力曲线相似，就推断它采用相同内部架构。<sup class="citation" id="cite-deepseek32-1"><a href="#ref-deepseek32" aria-label="参考文献 10: DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models">[10]</a></sup> <sup class="citation" id="cite-minimax-sparse-1"><a href="#ref-minimax-sparse" aria-label="参考文献 11: MiniMax Sparse Attention">[11]</a></sup></p>
+<h2 id="selector">当 selector 自己变成大头</h2>
+<p>主 attention 只看少量 blocks 后，原先“便宜”的路径可能变得显眼：scan index keys、top-k、把索引映射为 pages、gather 零散数据，再同步执行。</p>
+<p><em>Position-Skipped Distillation of Sparse-Attention Indexers</em> 同时研究训练和访问成本。训练时，它在短序列的 position IDs 中插入 gap，frozen teacher 与 indexer 使用相同 IDs，让模型见到更长的位置距离，却不必真的处理完整长文档。Serving 时，它压缩 index keys，并使用整数 scan。<sup class="citation" id="cite-position-indexer-2026-1"><a href="#ref-position-indexer-2026" aria-label="参考文献 12: Position-Skipped Distillation of Sparse-Attention Indexers: Train Short, Serve Long">[12]</a></sup></p>
+<p>Serving 集成后，<strong>单流 decode 变慢</strong>，收益出现在足够长的 context 和多流条件下。短序列位置训练对长上下文多值检索，也留下了依赖模型的质量差距。Serving 曲线与检索结果共同限定了有效运行范围。</p>
+<p>IndexerStage 进一步明确了存储与带宽的交换关系：DeepSeek-V3.2 prototype 把 indexer state 外置，分层搬进共享 buffers。其实验使用 <strong>16 张执行模型的 H800，加 16 张 backing H800</strong>。静态 decode TPS 不包含 prefill，另有匹配 backing path 的实验，区分 indexer streaming 与更换 latent-KV 存放位置的收益。<sup class="citation" id="cite-indexerstage-2026-1"><a href="#ref-indexerstage-2026" aria-label="参考文献 13: IndexerStage: Staging Indexer-K across Memory Tiers for Sparse-Attention LLM Serving">[13]</a></sup></p>
+<p>Backing GPU 需要计入同一份卡量与成本。模型卡上腾出显存，只有 page 来得及时才有用；admission control 因此要同时检查带宽和容量。否则系统可能装得下更多请求，却推不动它们。</p>
+<h2 id="linear">Linear Attention 的状态大小与信息保留</h2>
+<p>Kimi Linear 组合 Kimi Delta Attention 与 MLA，公开架构是三个 KDA layers 后接一个 MLA layer。Recurrent layers 维护有限矩阵状态，global layers 保留访问历史的显式通路。这个 hybrid 同时改变信息瓶颈与显存曲线。<sup class="citation" id="cite-kimi-linear-1"><a href="#ref-kimi-linear" aria-label="参考文献 14: Kimi Linear: An Expressive, Efficient Attention Architecture">[14]</a></sup></p>
+<p>报告描述了最高 75% 的 KV 降幅和超长 context 下较大的 decode 收益。其 Section 5.6 的 batch-one 对照使用 48B 架构配置，匹配层数和 head 数；短上下文的差距小得多。这些曲线不应与更大 batch 的容量收益混为一谈，也不是生产环境 p99 SLO 保证。</p>
+<p>有限状态可以非常擅长持续保留有用摘要，又在后来查询某个被覆盖的例外时失败。Hybrid full-attention layers 提供恢复通路，也保留了部分随 context 增长的成本。“Linear attention”还藏着不小的常数：状态维度、chunk size、精度、backward 形式与 kernel。</p>
+<p>任务决定了有界状态是否适用。具有可压缩充分统计量的流，是一类候选；必须回看任意旧 tool result、再应用后续修正的 agent，对保留策略的要求就高得多。</p>
+<h2 id="distributed">Context Parallel 下的稀疏通信</h2>
+<p>如果每张卡只算少量位置对，context parallel 实现却仍把完整 KV 沿 ring 搬一圈，减少的是本地 FLOPs，网络流量几乎没动。反过来，只路由所需 blocks 又可能产生大量小传输、规划开销和负载不均衡。</p>
+<p>DexAttention 一起设计 mask-aware assignment、粗粒度调度与 persistent executor。其 <strong>1.39× 几何平均端到端训练加速</strong>，是在 <strong>四节点、16 张 RTX A5000</strong> 上，对 11 个配置及各自最快适用 baseline 的结果；更大的 dynamic-video 数字属于另一类 workload。论文把 planning overhead 算了进去，也观察到零散选择下，query redistribution 可能比节省的 KV 流量更贵。<sup class="citation" id="cite-dexattention-2026-1"><a href="#ref-dexattention-2026" aria-label="参考文献 15: DexAttention: Distributed Sparse Attention through Rapid Online Planning and Persistent GPU Execution">[15]</a></sup></p>
+<p>这组比较计入了 planning 和 redistribution 成本。报告的倍数属于所测 workload，在其他拓扑上部署时，需要重新做这项核算。</p>
+<p>一个乐观的 roofline 式下界是：</p>
+<div class="math-block">T\gtrsim\max\!\left(
+\frac{F}{P_{\mathrm{achieved}}},
+\frac{B_{\mathrm{HBM}}}{\mathrm{BW}_{\mathrm{HBM}}},
+\frac{B_{\mathrm{network}}}{\mathrm{BW}_{\mathrm{network}}}
+\right).</div>
+
+<p>依赖关系、launch、同步和不完全 overlap 都会让实际耗时更高。削减一个原本不在关键路径上的项，可能几乎不降低延迟。</p>
+<h2 id="amdahl">用 Amdahl 定律估算端到端加速</h2>
+<p>令 <code>a</code> 为 attention 占 baseline 延迟的比例，<code>s</code> 为其测得的加速，<code>h</code> 为新增开销占原总耗时的比例。在其他工作不变、耗时可加的假设下：</p>
+<div class="math-block">\mathrm{Speedup}=\frac{1}{(1-a)+a/s+h}.</div>
+
+<section class="experiment" data-demo="attention-cost" aria-labelledby="attention-cost-title">
+<span class="evidence-label">包含新增开销的 Amdahl 模型</span>
+<h3 id="attention-cost-title">Kernel 快 8 倍，整体可能只快 1.37 倍。</h3>
+<p class="experiment-intro">把 baseline 总时间归一化为 1。只有 attention 部分加速，selection 与搬运增加新工作。</p>
+<div class="experiment-controls"><label><span>Attention 占 baseline 耗时比例<output data-value="share">40%</output></span><input aria-label="Attention 占 baseline 耗时比例" name="share" type="range" min="0" max="100" step="5" value="40"></label><label><span>Attention kernel 加速倍数<output data-value="kernel">8×</output></span><input aria-label="Attention kernel 加速倍数" name="kernel" type="range" min="1" max="32" step="1" value="8"></label><label><span>新增开销 / baseline 总耗时<output data-value="overhead">8%</output></span><input aria-label="新增开销 / baseline 总耗时" name="overhead" type="range" min="0" max="50" step="1" value="8"></label></div>
+<div class="metric-grid " role="status" aria-live="polite"><div><strong data-result="time">0.730×</strong><span>新总耗时 / baseline</span></div><div><strong data-result="speed">1.37×</strong><span>本算例中的端到端加速</span></div><div><strong data-result="saving">27.0%</strong><span>耗时降幅；负数表示更慢</span></div></div>
+<p class="experiment-explanation" data-result="detail">0.60 未变化部分 + 0.05 attention + 0.08 新开销 = 0.73 总时间。</p>
+<p class="experiment-footnote">假设阶段耗时可加，batch、其他工作与任务质量固定。不预测排队，也不预测更大 batch 带来的容量变化。</p>
+</section>
+
+<p>取 <code>a = 0.4</code>、<code>s = 8</code>、<code>h = 0.08</code>，总时间变成 <strong>0.73×</strong>，即 <strong>1.37×</strong> 加速。把 attention 占比提高到 <code>0.8</code>，其他不变，就变成 <strong>0.38×</strong>，即 <strong>2.63×</strong>。若 attention 只占 10%，新开销却是 12%，整体反而更慢。</p>
+<p>这个模型可以在固定 batch、其他工作和质量时给出初步估计。显存回收后若能加大 batch，运行点就变了；接近饱和时，排队还会非线性变化。此时需要在新的运行点重新测量服务容量。</p>
+<p>组合优化同理：sparse attention、quantization、speculative decoding 和 loops 会改变彼此的瓶颈。把四篇论文各自的最高 speedup 相乘，不构成一个成本模型。</p>
+<h2 id="practice">稀疏方案的选择与评测</h2>
+<ol>
+<li><strong>指定目标阶段。</strong> 预训练 forward/backward、长上下文适配、prefill、decode 与 RL rollout，profile 各不相同。</li>
+<li><strong>测清 baseline。</strong> 区分 projection/MLP、attention、selection、HBM、network、scheduler，记录 context 和 batch 的分布，不只记均值。</li>
+<li><strong>统计状态显存。</strong> 包括所有 KV、indexer entries、recurrent state、metadata、gather buffer、replicas 和 backing devices。</li>
+<li><strong>测信息保留。</strong> 覆盖多跳检索、一个 key 对多个 values、反复更正、distractors 与分散证据；perplexity 和单针测试各自都不充分。</li>
+<li><strong>匹配比较条件。</strong> 训练分别报告 matched-data 和 matched-compute；推理固定设备与质量，再报告 TTFT、尾部 TPOT 和满足 SLO 的持续请求率。</li>
+<li><strong>计入适配成本。</strong> Gate distillation、长上下文适配、kernel 工程和持续 cache transfer，都会影响节省能否回本。</li>
+</ol>
+<p>历史访问占主导、selection 能映射成规整硬件工作时，稀疏方案有更大的收益空间。Context 短或 index scan 成本高时，应保留充分优化的 dense baseline。质量评测还需要覆盖能暴露 selector 系统性遗漏的任务。</p>
+<p><a href="gpu-budget.zh.html">总卡量分配模型</a>使用的是<strong>实测完整服务收益</strong>：先把新增 serving capacity 换成真正能释放的设备，再结合训练期限算下一次 run。</p><section class="references" aria-labelledby="references"><h2 id="references">参考文献</h2><ol><li id="ref-flashattention"><a class="ref-title" href="https://arxiv.org/html/2205.14135">FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness</a> · 2022 <a class="ref-back" href="#cite-flashattention-1" aria-label="返回正文引用 1.1">↩</a></li><li id="ref-flashattention3"><a class="ref-title" href="https://tridao.me/blog/2024/flash3/">FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision</a> · 2024 <a class="ref-back" href="#cite-flashattention3-1" aria-label="返回正文引用 2.1">↩</a></li><li id="ref-gqa"><a class="ref-title" href="https://arxiv.org/pdf/2305.13245">GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints</a> · 2023 <a class="ref-back" href="#cite-gqa-1" aria-label="返回正文引用 3.1">↩</a></li><li id="ref-deepseek-v2"><a class="ref-title" href="https://arxiv.org/html/2405.04434v5">DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model</a> · 2024 <a class="ref-back" href="#cite-deepseek-v2-1" aria-label="返回正文引用 4.1">↩</a></li><li id="ref-pagedattention"><a class="ref-title" href="https://arxiv.org/pdf/2309.06180v1">Efficient Memory Management for Large Language Model Serving with PagedAttention</a> · 2023 <a class="ref-back" href="#cite-pagedattention-1" aria-label="返回正文引用 5.1">↩</a></li><li id="ref-minference"><a class="ref-title" href="https://arxiv.org/html/2407.02490v1">MInference 1.0: Accelerating Pre-filling for Long-Context LLMs via Dynamic Sparse Attention</a> · 2024 <a class="ref-back" href="#cite-minference-1" aria-label="返回正文引用 6.1">↩</a></li><li id="ref-flexprefill"><a class="ref-title" href="https://arxiv.org/html/2502.20766v1">FlexPrefill: A Context-Aware Sparse Attention Mechanism for Efficient Long-Sequence Inference</a> · 2025 <a class="ref-back" href="#cite-flexprefill-1" aria-label="返回正文引用 7.1">↩</a></li><li id="ref-seerattention"><a class="ref-title" href="https://arxiv.org/html/2410.13276v2">SeerAttention: Learning Intrinsic SparseAttention in Your LLMs</a> · 2024 <a class="ref-back" href="#cite-seerattention-1" aria-label="返回正文引用 8.1">↩</a></li><li id="ref-nsa"><a class="ref-title" href="https://arxiv.org/html/2502.11089v2">Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse Attention</a> · 2025 <a class="ref-back" href="#cite-nsa-1" aria-label="返回正文引用 9.1">↩</a></li><li id="ref-deepseek32"><a class="ref-title" href="https://arxiv.org/html/2512.02556v1">DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models</a> · 2025 <a class="ref-back" href="#cite-deepseek32-1" aria-label="返回正文引用 10.1">↩</a></li><li id="ref-minimax-sparse"><a class="ref-title" href="https://arxiv.org/html/2606.13392v1">MiniMax Sparse Attention</a> · 2026 <a class="ref-back" href="#cite-minimax-sparse-1" aria-label="返回正文引用 11.1">↩</a></li><li id="ref-position-indexer-2026"><a class="ref-title" href="https://arxiv.org/pdf/2611.29664v1">Position-Skipped Distillation of Sparse-Attention Indexers: Train Short, Serve Long</a> · 2026 <a class="ref-back" href="#cite-position-indexer-2026-1" aria-label="返回正文引用 12.1">↩</a></li><li id="ref-indexerstage-2026"><a class="ref-title" href="https://arxiv.org/html/2611.28625v1">IndexerStage: Staging Indexer-K across Memory Tiers for Sparse-Attention LLM Serving</a> · 2026 <a class="ref-back" href="#cite-indexerstage-2026-1" aria-label="返回正文引用 13.1">↩</a></li><li id="ref-kimi-linear"><a class="ref-title" href="https://arxiv.org/html/2510.26692v2">Kimi Linear: An Expressive, Efficient Attention Architecture</a> · 2025 <a class="ref-back" href="#cite-kimi-linear-1" aria-label="返回正文引用 14.1">↩</a></li><li id="ref-dexattention-2026"><a class="ref-title" href="https://arxiv.org/pdf/2611.23512v1">DexAttention: Distributed Sparse Attention through Rapid Online Planning and Persistent GPU Execution</a> · 2026 <a class="ref-back" href="#cite-dexattention-2026-1" aria-label="返回正文引用 15.1">↩</a></li></ol></section><nav class="article-end" aria-label="更多文章"><a href="latent-reasoning.zh.html"><small>上一篇</small>Latent Reasoning：监督、循环更新与推理成本</a><a href="gpu-budget.zh.html"><small>下一篇</small>GPU 卡池分配：Serving 容量与可训练模型规模</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.zh.xml">RSS</a></footer></body></html>

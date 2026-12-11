@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>与 Agent 协作：验证与能力保留 · Shalfun</title><meta name="description" content="分析 Agent 辅助工作中的验证、review 成本与理解能力，以及现有生产率和学习研究能够支持的结论。"><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/critical-thinking-agents.zh.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/critical-thinking-agents.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/critical-thinking-agents.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/critical-thinking-agents.html"><meta property="og:locale" content="zh_CN"><meta property="og:title" content="与 Agent 协作：验证与能力保留"><meta property="og:description" content="分析 Agent 辅助工作中的验证、review 成本与理解能力，以及现有生产率和学习研究能够支持的结论。"><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/critical-thinking-agents.zh.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/critical-thinking-agents.zh.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.zh.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "与 Agent 协作：验证与能力保留", "description": "分析 Agent 辅助工作中的验证、review 成本与理解能力，以及现有生产率和学习研究能够支持的结论。", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "zh-CN", "mainEntityOfPage": "https://shalfun.github.io/blog/critical-thinking-agents.zh.html", "image": "https://shalfun.github.io/blog/assets/covers/critical-thinking-agents.zh.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">跳到正文</a>
+<nav class="navbar" aria-label="主导航"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog-zh" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog-zh">← Blog</a><nav class="language-switch" aria-label="阅读语言"><a href="critical-thinking-agents.html" lang="en" hreflang="en">EN</a><a href="critical-thinking-agents.zh.html" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a></nav></div>
+<header class="article-header"><h1>与 Agent 协作：验证与能力保留</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Anthropic 编程技能形成研究">主题日期 <time class="article-date" datetime="2026-01-29">2026.01.29</time></span><span class="article-updated">更新 <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="目录"><p>目录</p><div class="toc">
+<ul>
+<li><a href="#ownership">别把 Agent 的建议直接当成已确认的要求</a></li>
+<li><a href="#evidence">测试通过了，但具体测了什么</a></li>
+<li><a href="#review">Claude Code 团队的 Review 流程</a></li>
+<li><a href="#learning">交付效率和技能学习需要分别评估</a></li>
+<li><a href="#counterevidence">交互方式和任务类型会影响结果</a></li>
+<li><a href="#queue">Review 处理能力与队列积压</a></li>
+<li><a href="#recovery">如何检查自己是否理解了改动</a></li>
+<li><a href="#experiment">用新任务检验理解和判断能力</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">回到顶部 ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>目录</summary><div class="toc">
+<ul>
+<li><a href="#ownership">别把 Agent 的建议直接当成已确认的要求</a></li>
+<li><a href="#evidence">测试通过了，但具体测了什么</a></li>
+<li><a href="#review">Claude Code 团队的 Review 流程</a></li>
+<li><a href="#learning">交付效率和技能学习需要分别评估</a></li>
+<li><a href="#counterevidence">交互方式和任务类型会影响结果</a></li>
+<li><a href="#queue">Review 处理能力与队列积压</a></li>
+<li><a href="#recovery">如何检查自己是否理解了改动</a></li>
+<li><a href="#experiment">用新任务检验理解和判断能力</a></li>
+<li><a href="#references">参考文献</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/critical-thinking-agents.zh.svg" alt="从人的预期到 agent 产物，再经独立证据形成决策；另一个回路衡量理解是否保留下来。" width="800" height="420"></figure>
+<p>Agent 的建议可能在反复摘要中变成前提：先提出一套数据库设计，摘要把它写成“已达成一致的架构”，后续工作再把它视为要求。设计本身可能合理，但建议、决策和支持决策的证据，已经难以区分。</p>
+<p>有效监督需要明确哪些决策依赖独立判断、什么证据能改变决策，以及团队是否仍能获得这些证据。常规生产和检查可以自动化，同时把保留的理解能力与产出数量分开测量。</p>
+<h2 id="ownership">别把 Agent 的建议直接当成已确认的要求</h2>
+<p>Addy Osmani 的 <em>Cognitive Surrender</em> 区分了两件事：把工作交给工具但保留判断权，以及未经独立判断就接受工具输出。这是有用的实践框架，但不能据此判断所有使用 Agent 的人都放弃了思考。<sup class="citation" id="cite-osmani-surrender-2026-1"><a href="#ref-osmani-surrender-2026" aria-label="参考文献 1: Cognitive Surrender — Addy Osmani">[1]</a></sup></p>
+<p>对后果很小的选择，接受一个可靠工具的建议、不重建全部过程，可以很合理。对影响多年维护的架构决策，犯错成本不同。重要的是，当情境要求时，人还能挑战和修正答案。</p>
+<p>Context 压缩可能促成这种转变。Agent 提出数据库设计，摘要把它写成“已达成一致的架构”，下一轮就把它当成需求。没人明确做过这个取舍，输出却已经成为前提。人也会记住结论，忘记结论成立的假设。</p>
+<p>对重要决策，一种可测试的干预是：读建议之前，先写下一个预期——边界情况会怎样、哪项约束不能破，或者另一个方案可能坏在哪里。人和 agent 一致，也可能一起错。所以这只是待检验的起点，不能证明人一定对。</p>
+<p>保留判断权也不要求熟悉代码库的每一处。它要求知道哪些理解目前具备，哪些需要重建，以及什么证据足以支持交付或修改。</p>
+<h2 id="evidence">测试通过了，但具体测了什么</h2>
+<p>Anthropic 的 verification 文章提倡 E2E、property 和 differential test，也强调证据绑定具体 commit，以及待审变更不能悄悄改写审查自己的规则。这些方法有助于把检查变成可执行过程。<sup class="citation" id="cite-anthropic-verification-2026-1"><a href="#ref-anthropic-verification-2026" aria-label="参考文献 2: How the Claude Code team thinks about verification — Addy Osmani">[2]</a></sup></p>
+<p>每种测试仍然依赖正确的判定依据，也就是 oracle。E2E 可能走错用户流程，property test 可能定义错不变量，differential test 也可能保留旧实现的 bug。生成测试更便宜，不代表测试更符合任务要求。</p>
+<p>例如，支付重试要求幂等，错误实现却创建了第二条账务记录；AI 写的单元测试只检查两次是否返回相同的成功消息。测试通过了，但检查的是响应一致，不是副作用幂等。检查状态不变量，并通过真实接口执行一次重试，才能验证副作用是否幂等。</p>
+<p>这个例子里，需要验证的是：“版本 Y 中，重试请求 X 后仍只有一条账务记录。”同时记录实际观测、判定依据和未覆盖的情况，才能复查这项结论。一句“测试通过”省略了其中大部分信息。</p>
+<p>多个 reviewer 也不能靠数量相乘消除 oracle 问题。如果它们都看同一个误导摘要、采用同一个错误任务解释，错误就相关。不同 context、独立 fixture、failure injection 和外部 reference，可能比对同一份证据多投一票带来更多信息。</p>
+<h2 id="review">Claude Code 团队的 Review 流程</h2>
+<p>Addy Osmani、Morgan Westlee Lunt 与 Qing Wang 的 <em>How the Claude Code team does code review</em>，描述的目标是在不增加 revert / incident 的前提下减少人的时间。它组合了自动 review、测试、按风险分配注意力、分阶段 rollout 和 recovery。团队报告观察期内合入 PR 增多、revert 占比下降，但这份工程记录不是对 review 流程的随机因果估计。<sup class="citation" id="cite-anthropic-review-2026-1"><a href="#ref-anthropic-review-2026" aria-label="参考文献 3: How the Claude Code team does code review — Addy Osmani, Morgan Westlee Lunt and Qing Wang">[3]</a></sup></p>
+<p>这份记录也描述了 review finding 带来的返工。一个误报，可以让 agent author 改代码、再触发 review。文章记录过一个 PR 一夜经历五十多轮 review / fix，随后才加入轮数限制、定向复查和不重复报同一 finding 等收敛措施。</p>
+<p>人的 review 时间，只是成本的一部分：</p>
+<div class="math-block">C_{\mathrm{delivery}}=C_{\mathrm{review}}+C_{\mathrm{rework}}+C_{\mathrm{incidents}}+C_{\mathrm{recovery}}+C_{\mathrm{lost\ learning}}.</div>
+
+<p>最后一项很难量化，不能当成已测得的成本。但流程减少了哪些练习机会，仍值得跟踪，因为后续 review 可能依赖这些技能。</p>
+<p>回退比例需要和变更总量一起看。假设一个团队的变更从 100 个增至 200 个，回退比例从 10% 降到 6%，回退次数反而从十次变成十二次。这是算例，不是 Anthropic 的实际数据。它说明 review 效率、产出量、事故数量和严重程度需要一起记录。</p>
+<p>恢复能力也会影响 review 策略。变更小、负责人明确、支持分阶段发布和回滚时，一部分错误可以在受控发布后以较低成本发现。难以撤销的改动则需要更严格的发布前检查。采用类似的自动 review 流程，也要检查自己的发布和恢复条件是否支持它。</p>
+<h2 id="learning">交付效率和技能学习需要分别评估</h2>
+<p>Anthropic 2026 年 1 月的随机实验，招募了 52 位主要为初级、熟悉 Python 但不熟悉 Trio 的开发者。使用侧栏 AI assistant 的一组，即时理解测验平均 50%，手写组 67%，相差 <strong>17 个百分点</strong>。完成时间约快两分钟，但差异没有统计显著性。<sup class="citation" id="cite-anthropic-skill-2026-1"><a href="#ref-anthropic-skill-2026" aria-label="参考文献 4: How AI assistance impacts the formation of coding skills">[4]</a></sup></p>
+<p>这是对该学习场景有意义的证据，但没有证明所有 agent workflow 都会削弱技能，也没有证明短测验等于长期职业能力。观察到的交互方式也没有随机分配：提出概念性问题的参与者表现不同，但这种关联不足以证明某种提问习惯造成了差异。</p>
+<p>Anthropic 更早的内部研究调查了 132 位工程师与研究者，访谈 53 人，并检查使用数据。研究同时记录了能力范围扩大和练习机会减少的情况。这里的 supervision paradox 是：判断 AI 输出所需的技能，可能正好因使用 AI 而减少了练习机会。但公司内部自报的生产率提升，不是群体普遍因果效应。<sup class="citation" id="cite-anthropic-work-2025-1"><a href="#ref-anthropic-work-2025" aria-label="参考文献 5: How AI is transforming work at Anthropic">[5]</a></sup></p>
+<p>近期综述把这称为 stock–formation measurement gap，即已有能力的使用与新能力的形成，在测量上存在差距。使用日志能反映已有技能如何被利用，却未必能反映新技能是否形成。受控学习实验可以更直接测量知识保留和迁移，但覆盖的情境更窄。这两类数据回答的问题不同。<sup class="citation" id="cite-stock-formation-2026-1"><a href="#ref-stock-formation-2026" aria-label="参考文献 6: Toward Measuring AI’s Effects on Skill Formation: The Stock–Formation Gap">[6]</a></sup></p>
+<p>维持技能同样有机会成本。可以优先考虑支撑后续判断、恢复和适应的能力，再检查把工作交给 Agent 后，是否还留下足够的练习机会。某项操作过去属于这份工作，本身不足以决定是否值得保留。</p>
+<h2 id="counterevidence">交互方式和任务类型会影响结果</h2>
+<p>一个预注册、704 人参加的分数算术实验，比较了元认知反馈和按投入努力给予奖励。反馈减少了直接让 AI 给答案的行为，并改善后续无辅助测试成绩；奖励没有显示效果。报告的 odds ratio 不能当成百分点，算术任务也与专业编码相差很大。但交互方式本身，值得作为影响结果的变量来研究。<sup class="citation" id="cite-metacognitive-feedback-2026-1"><a href="#ref-metacognitive-feedback-2026" aria-label="参考文献 7: Designing Against Deskilling: Metacognitive Feedback Reduces Cognitive Offloading to LLM Assistants">[7]</a></sup></p>
+<p>AI 可以解释、出题、展示替代方案，让原本难以进入的系统变得可理解。能及时得到辅导的学习者，可能比没有支持时学得更好。有经验的开发者也可以把常规实现交给工具，将省下的时间用于更难的问题。是否如此，取决于省下的注意力实际流向哪里。</p>
+<p>对生产率的判断，也需要与实际测量核对。METR 的 2025 年初实验，在 16 位有经验开发者、熟悉仓库里的 246 个任务上，发现实际完成更慢，而参与者主观认为 AI 有帮助。这个结果绑定当时的工具、任务与人群。<sup class="citation" id="cite-metr-productivity-2025-1"><a href="#ref-metr-productivity-2025" aria-label="参考文献 8: Measuring the Impact of Early-2025 AI on Experienced Open-Source Developer Productivity">[8]</a></sup></p>
+<p>2026 年 2 月的后续研究解释了新估计的困难：部分开发者不愿接受无 AI 条件，部分任务被选择性地排除；报酬发生变化，多个 Agent 并行工作也让用时更难统计。作者明确称它无法可靠估计当前效应。因此，不能把最初的效率下降直接外推到当前工具和工作流。<sup class="citation" id="cite-metr-update-2026-1"><a href="#ref-metr-update-2026" aria-label="参考文献 9: We are Changing our Developer Productivity Experiment Design">[9]</a></sup></p>
+<p>这些研究不足以给出适用于各类工作流的统一生产率或技能退化结论。辅助产出可以上升，不同人的学习却朝不同方向走。需要进一步区分不同交互方式和任务各自的结果，总使用量很难反映这些差异。</p>
+<h2 id="queue">Review 处理能力与队列积压</h2>
+<p>Osmani 的 <em>The Orchestration Tax</em> 指出，并行 agent generation 不会自动创造并行的人类判断。即使不假设所有 review 都必须手工，这仍是一个有用的系统观察。<sup class="citation" id="cite-osmani-orchestration-2026-1"><a href="#ref-osmani-orchestration-2026" aria-label="参考文献 10: The Orchestration Tax — Addy Osmani">[10]</a></sup></p>
+<p>设一个示意 workflow 每小时生成八个变更，其中四分之一需要人看，就是每小时两个 review。若 reviewer 能负责地完成每小时 1.5 个，队列每小时增加半个，八小时后积压四个。其他条件不变，再开一个生成 session，只会增加 pending work。</p>
+<p>设 <code>λ</code> 为每小时生成变更数，<code>h</code> 为需要人的比例，<code>μ</code> 为可持续 review capacity，基本稳定条件是：</p>
+<div class="math-block">\lambda h&lt;\mu.</div>
+
+<p>这只是平均流量条件，不是完整的 queueing 或 fatigue model；burst、dependency 与 service-time variation 仍然重要。只有可靠检查支持时，降低 <code>h</code> 才有意义；简单把更多变更分类为“安全”，可能减少了 review 积压，却增加了上线后的故障。</p>
+<p>可以通过背压控制积压：缩小改动范围、合并相关证据、改进耗时的检查，或降低生成速度。Review 和重新理解上下文的时间，都应计入预算。只统计“agent finished”，会漏掉尚未完成的 review 和返工。</p>
+<h2 id="recovery">如何检查自己是否理解了改动</h2>
+<p>Margaret-Anne Storey 的 cognitive-debt 文章强调 shared theory：程序做什么、为何是这种结构、怎样修改它。代码可以很可读，但团队脑中已经没有这套理论。它是一篇含课堂案例的概念论述，不是技能衰退的人群统计。<sup class="citation" id="cite-storey-cognitive-debt-2026-1"><a href="#ref-storey-cognitive-debt-2026" aria-label="参考文献 11: How Generative and Agentic AI Shift Concern from Technical Debt to Cognitive Debt — Margaret-Anne Storey">[11]</a></sup></p>
+<p>面对陌生变更，可以用范围有限的任务评估理解：追踪关键状态迁移，运行前预测一个 edge case，或解释一种被否决的方案。这些任务检验的是能否运用对产物的理解，仅仅觉得解释熟悉还不够。</p>
+<p>Agent 可以协助重建理解，其解释需要与相关代码、数据或实际行为核对。另一个 agent 重述同一份摘要，可能改善清晰度，但不会增加独立证据。</p>
+<p>若目标是学习，应包含从记忆提取或迁移到新问题。读解释时觉得熟悉，比真正会应用更弱。若目标是交付，则聚焦那些一旦失败就会改变决策的性质。这是两种活动，不需要对每个任务都用同样强度执行。</p>
+<p>主观判断也可以尽量具体。否决一个结果时，可以给出例子、任务约束、视觉参考或可执行检查，说明哪里不符合要求，便于后续复查。</p>
+<h2 id="experiment">用新任务检验理解和判断能力</h2>
+<p>一项可行的纵向研究可以同时跟踪交付与独立能力。随机分配直接答案、概念帮助、先看证据的 review、先预测再求助等交互方式，并对齐任务难度、记录原有经验，比单纯比较有无 AI 更有利于归因。</p>
+<p>评估即时产物质量、间隔一段时间后的无辅助知识保留、对新问题的迁移，以及找出预先植入的重要缺陷的能力。同时保留允许使用 Agent 的测试组，检查参与者能否借助工具重新理解问题。另行记录用时、review 工作量、判断信心与实际正确率的差距，以及参与者能解释哪些假设。</p>
+<p>团队层面，可以测某位贡献者离开或模型更换后，安全修改陌生组件需要多久。交付代码越来越多，却越来越难理解已有系统；把更多工作交给 Agent，但需要时能快速恢复理解。这是两种不同情况，仅靠产出和使用日志难以区分。</p>
+<p>一种值得测试的方案是自动化常规检查，同时保留少量有难度的判断练习。它是否有效，需要测量迁移与缺陷识别能力，包括贡献者离开或工具更换后的表现。持续练习本身，并不能证明所需能力已经保留。</p>
+<p>实际工作中，可以看自己能否继续核查可疑前提：定位相关代码、设计检查来区分不同解释，或找到更可靠的来源。这些步骤都可以借助 Agent，最终判断仍以检查结果为依据。</p>
+<p><em>资料注：</em> 一份未署名的 critical-thinking 摘录也促成了这篇讨论，但原标题、署名和 URL 仍未核实，尚不能确认它来自 Anthropic。上文具名的研究与工程文章均单独列出引用。</p><section class="references" aria-labelledby="references"><h2 id="references">参考文献</h2><ol><li id="ref-osmani-surrender-2026"><a class="ref-title" href="https://addyosmani.com/blog/cognitive-surrender/">Cognitive Surrender — Addy Osmani</a> · 2026 <a class="ref-back" href="#cite-osmani-surrender-2026-1" aria-label="返回正文引用 1.1">↩</a></li><li id="ref-anthropic-verification-2026"><a class="ref-title" href="https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/">How the Claude Code team thinks about verification — Addy Osmani</a> · 2026 <a class="ref-back" href="#cite-anthropic-verification-2026-1" aria-label="返回正文引用 2.1">↩</a></li><li id="ref-anthropic-review-2026"><a class="ref-title" href="https://claude.dev/blog/solving-code-review-at-anthropic/">How the Claude Code team does code review — Addy Osmani, Morgan Westlee Lunt and Qing Wang</a> · 2026 <a class="ref-back" href="#cite-anthropic-review-2026-1" aria-label="返回正文引用 3.1">↩</a></li><li id="ref-anthropic-skill-2026"><a class="ref-title" href="https://www.anthropic.com/research/AI-assistance-coding-skills">How AI assistance impacts the formation of coding skills</a> · 2026 <a class="ref-back" href="#cite-anthropic-skill-2026-1" aria-label="返回正文引用 4.1">↩</a></li><li id="ref-anthropic-work-2025"><a class="ref-title" href="https://www.anthropic.com/research/how-ai-is-transforming-work-at-anthropic">How AI is transforming work at Anthropic</a> · 2025 <a class="ref-back" href="#cite-anthropic-work-2025-1" aria-label="返回正文引用 5.1">↩</a></li><li id="ref-stock-formation-2026"><a class="ref-title" href="https://arxiv.org/html/2605.16283v3">Toward Measuring AI’s Effects on Skill Formation: The Stock–Formation Gap</a> · 2026 <a class="ref-back" href="#cite-stock-formation-2026-1" aria-label="返回正文引用 6.1">↩</a></li><li id="ref-metacognitive-feedback-2026"><a class="ref-title" href="https://arxiv.org/html/2609.20143v1">Designing Against Deskilling: Metacognitive Feedback Reduces Cognitive Offloading to LLM Assistants</a> · 2026 <a class="ref-back" href="#cite-metacognitive-feedback-2026-1" aria-label="返回正文引用 7.1">↩</a></li><li id="ref-metr-productivity-2025"><a class="ref-title" href="https://metr.org/blog/2025-07-10-early-2025-ai-experienced-os-dev-study/">Measuring the Impact of Early-2025 AI on Experienced Open-Source Developer Productivity</a> · 2025 <a class="ref-back" href="#cite-metr-productivity-2025-1" aria-label="返回正文引用 8.1">↩</a></li><li id="ref-metr-update-2026"><a class="ref-title" href="https://metr.org/blog/2026-02-24-uplift-update/">We are Changing our Developer Productivity Experiment Design</a> · 2026 <a class="ref-back" href="#cite-metr-update-2026-1" aria-label="返回正文引用 9.1">↩</a></li><li id="ref-osmani-orchestration-2026"><a class="ref-title" href="https://addyosmani.com/blog/orchestration-tax/">The Orchestration Tax — Addy Osmani</a> · 2026 <a class="ref-back" href="#cite-osmani-orchestration-2026-1" aria-label="返回正文引用 10.1">↩</a></li><li id="ref-storey-cognitive-debt-2026"><a class="ref-title" href="https://margaretstorey.com/blog/2026/02/09/cognitive-debt/">How Generative and Agentic AI Shift Concern from Technical Debt to Cognitive Debt — Margaret-Anne Storey</a> · 2026 <a class="ref-back" href="#cite-storey-cognitive-debt-2026-1" aria-label="返回正文引用 11.1">↩</a></li></ol></section><nav class="article-end" aria-label="更多文章"><a href="simulation-reality.zh.html"><small>上一篇</small>仿真审计：参数、控制与评分</a><a href="latent-reasoning.zh.html"><small>下一篇</small>Latent Reasoning：监督、循环更新与推理成本</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.zh.xml">RSS</a></footer></body></html>

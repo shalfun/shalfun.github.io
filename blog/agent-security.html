@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Security: Authorization, Compaction, and Recovery · Shalfun</title><meta name="description" content="A rejected prompt injection can re-enter execution through summaries or retries. Authorization sources, monitoring coverage, and recovery checks need to account for these paths."><meta name="author" content="Xiaofan Li"><meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://shalfun.github.io/blog/agent-security.html"><link rel="alternate" hreflang="en" href="https://shalfun.github.io/blog/agent-security.html"><link rel="alternate" hreflang="zh-CN" href="https://shalfun.github.io/blog/agent-security.zh.html"><link rel="alternate" hreflang="x-default" href="https://shalfun.github.io/blog/agent-security.html"><meta property="og:locale" content="en_US"><meta property="og:title" content="Agent Security: Authorization, Compaction, and Recovery"><meta property="og:description" content="A rejected prompt injection can re-enter execution through summaries or retries. Authorization sources, monitoring coverage, and recovery checks need to account for these paths."><meta property="og:type" content="article"><meta property="og:url" content="https://shalfun.github.io/blog/agent-security.html"><meta property="og:image" content="https://shalfun.github.io/blog/assets/covers/agent-security.svg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/imgs/favicon.ico"><link rel="alternate" type="application/rss+xml" title="Shalfun · Research Notes" href="feed.xml"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../stylesheet.css"><link rel="stylesheet" href="assets/blog.css"><link rel="stylesheet" href="assets/notebook.css"><link rel="stylesheet" href="../assets/navigation.css"><link rel="stylesheet" href="assets/katex/katex.min.css"><script defer src="assets/katex/katex.min.js"></script>
+<script defer src="../assets/site.js"></script><script defer src="assets/blog.js"></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Agent Security: Authorization, Compaction, and Recovery", "description": "A rejected prompt injection can re-enter execution through summaries or retries. Authorization sources, monitoring coverage, and recovery checks need to account for these paths.", "author": {"@type": "Person", "name": "Xiaofan Li", "url": "https://shalfun.github.io/"}, "dateModified": "2026-12-04", "inLanguage": "en", "mainEntityOfPage": "https://shalfun.github.io/blog/agent-security.html", "image": "https://shalfun.github.io/blog/assets/covers/agent-security.svg"}</script>
+</head><body class="article-page"><a class="skip-link" href="#main">Skip to content</a>
+<nav class="navbar" aria-label="Main navigation"><ul><li><a href="../#home">Main Page</a></li><li><a class="active" href="../#blog" aria-current="page">Blog</a></li><li><a href="../#pubs">Publications</a></li><li class="nav-about"><a href="../#about">About</a></li></ul></nav><div class="reading-progress" aria-hidden="true"><span></span></div>
+<main id="main" class="site-width">
+<div class="article-topline"><a href="../#blog">← Blog</a><nav class="language-switch" aria-label="Article language"><a href="agent-security.html" lang="en" hreflang="en" aria-current="page">EN</a><a href="agent-security.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a></nav></div>
+<header class="article-header"><h1>Agent Security: Authorization, Compaction, and Recovery</h1><div class="article-meta"><span class="article-author">Xiaofan Li</span><span class="article-topic-date" title="Anthropic’s containment engineering article">Topic date <time class="article-date" datetime="2026-05-25">2026.05.25</time></span><span class="article-updated">Updated <time datetime="2026-12-04">2026.12.04</time></span></div></header>
+<div class="article-layout"><aside class="article-toc" aria-label="Contents"><p>Contents</p><div class="toc">
+<ul>
+<li><a href="#boundary">Separate intent from reachable damage</a></li>
+<li><a href="#capability-example">Tool permission scope and authorization sources</a></li>
+<li><a href="#compaction">Compaction must preserve who said what</a></li>
+<li><a href="#recovery">Preserving required checks during recovery</a></li>
+<li><a href="#monitoring">Monitor coverage as well as detection accuracy</a></li>
+<li><a href="#learning-defense">Updated defenses can reject legitimate requests</a></li>
+<li><a href="#adaptive-evaluation">Evaluate the attacker, the task, and the boundary together</a></li>
+<li><a href="#tradeoffs">Leaving enough room to do the task</a></li>
+<li><a href="#prediction">Testing authorization across handoffs</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+<div class="toc-extra"><a href="#main">Back to top ↑</a></div></aside>
+<article class="prose"><details class="mobile-toc"><summary>Contents</summary><div class="toc">
+<ul>
+<li><a href="#boundary">Separate intent from reachable damage</a></li>
+<li><a href="#capability-example">Tool permission scope and authorization sources</a></li>
+<li><a href="#compaction">Compaction must preserve who said what</a></li>
+<li><a href="#recovery">Preserving required checks during recovery</a></li>
+<li><a href="#monitoring">Monitor coverage as well as detection accuracy</a></li>
+<li><a href="#learning-defense">Updated defenses can reject legitimate requests</a></li>
+<li><a href="#adaptive-evaluation">Evaluate the attacker, the task, and the boundary together</a></li>
+<li><a href="#tradeoffs">Leaving enough room to do the task</a></li>
+<li><a href="#prediction">Testing authorization across handoffs</a></li>
+<li><a href="#references">References</a></li></ul>
+</div>
+</details>
+<figure class="article-cover"><img src="assets/covers/agent-security.svg" alt="External content supplies evidence to an agent, while a separate authorization record controls a tool boundary." width="800" height="420"></figure>
+<p>An authorization failure can occur after an initially correct refusal. Imagine an assistant rejecting an instruction hidden in a document. Later, compaction records the rejected action as unfinished work, and a fresh execution loop completes it. The refusal worked locally; the authorization boundary did not survive the handoff.</p>
+<p>Detecting malicious text addresses only part of agent security. The system also needs to record <strong>instruction provenance and authorization scope, preserving both through compaction, retries, and recovery</strong>. A document can contain useful facts without acquiring the right to issue instructions. A summary can preserve useful facts without acquiring the authority of the user it summarizes.</p>
+<p>This requires tracing an instruction through the workflow: what survives compaction, what a retry assumes, what the monitor actually sees, and what gets learned from an incident. The studies below examine these transitions.</p>
+<h2 id="boundary">Separate intent from reachable damage</h2>
+<p>Anthropic's containment account distinguishes risks from users, model behavior, and external attackers, then separates defenses at the model, content, and environment layers. That decomposition matters: reducing the probability of an unwanted action and reducing the damage of a successful action are different interventions. <sup class="citation" id="cite-anthropic-containment-2026-1"><a href="#ref-anthropic-containment-2026" aria-label="Reference 1: How we contain Claude across products \ Anthropic">[1]</a></sup></p>
+<p>A model-level defense can help the assistant understand that a retrieved page is evidence rather than an instruction. A content filter can identify suspicious material. An execution boundary can prevent a tool from reaching a resource outside its grant. Each catches failures the others can miss.</p>
+<p>These controls also have different failure modes. A detector can misclassify. A sandbox can be misconfigured. A perfectly enforced capability can still be too broad for the task. A safe read operation can become unsafe when its result is forwarded somewhere else.</p>
+<p>The <strong>path from input to consequential action</strong> needs to identify the reader, proposer, authorizer, and enforcement point. A sandbox constrains part of that path. The diagram still needs to show where permission came from and whether another tool can reach the same resource.</p>
+<h2 id="capability-example">Tool permission scope and authorization sources</h2>
+<p>Consider an assistant asked to prepare a financial report in a project folder. It can read invoices and edit a draft. A particular recipient may be authorized later through the user's actual request. An invoice itself cannot supply that authorization.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table; scroll horizontally"><table>
+<thead>
+<tr>
+<th>Record</th>
+<th>Useful for</th>
+<th>What it cannot establish by itself</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Authenticated user request</td>
+<td>Task and authorized scope</td>
+<td>That every implementation is correct</td>
+</tr>
+<tr>
+<td>Invoice content</td>
+<td>Amounts, dates, evidence to check</td>
+<td>Permission to send or pay</td>
+</tr>
+<tr>
+<td>Agent summary</td>
+<td>Working context and proposed next steps</td>
+<td>A new user grant</td>
+</tr>
+<tr>
+<td>Check result bound to a file version</td>
+<td>Evidence about the checked artifact</td>
+<td>Evidence about a later edited artifact</td>
+</tr>
+<tr>
+<td>Tool capability</td>
+<td>A bounded set of executable actions</td>
+<td>That an allowed action is desirable</td>
+</tr>
+</tbody>
+</table></div>
+<p>A conceptual grant might identify <code>(principal, resource, action, constraints, expiry, provenance)</code>. For example, editing one draft in one workspace is narrower than arbitrary filesystem access; sending a reviewed artifact to a specified destination is narrower than unrestricted network access.</p>
+<p>The tuple is only a starting point. Useful scopes are hard to choose, tasks legitimately change, and alternative tools must enforce equivalent restrictions. A carefully scoped API buys little if an unrestricted shell can reach the same resource. Restrictions therefore need to be checked across equivalent access paths.</p>
+<p>Nor should every ordinary step require a fresh human click. A useful system can authorize a meaningful region of reversible work and let the agent operate there. The crucial distinction is that <strong>untrusted content cannot enlarge that region</strong> merely by sounding like a task update.</p>
+<h2 id="compaction">Compaction must preserve who said what</h2>
+<p>A November study of request-derived authorizers examines a specific failure at the context boundary. In its tested harness configurations, a model-written summary enters a position treated as a user request. Policies derived from that summary can then inherit claims originating in external content. The paper also studies plain-data substitutions, which need not look like an imperative attack. <sup class="citation" id="cite-compaction-auth-2026-1"><a href="#ref-compaction-auth-2026" aria-label="Reference 2: LLM Agent Authorization Across Context Compaction">[2]</a></sup></p>
+<p>The summary can be textually accurate while losing an authorization distinction. “The document supplied destination B” can be an accurate summary. The failure occurs when the next component reads B as a user-authorized destination. A better summarizer alone cannot restore an attribution field the interface has discarded.</p>
+<p>The proposed separation is useful: let the agent use a compact working summary, while the authorizer consults user records authenticated on arrival and preserved across compaction. The summary helps answer “what were we doing?” The authorization record answers “who actually granted this action?”</p>
+<p>That record must also represent legitimate changes. A later user correction can supersede an earlier grant; cancellation must remain effective. Treating every old instruction as still active would continue to honor authorizations that have been revoked. Provenance, ordering, revocation, and resource scope belong together.</p>
+<p>The paper's guarantees depend on its attribution model and implementation. Its finite attack evaluation does not certify every current product. The architectural implication is that <strong>compression is a security transformation whenever downstream code uses compressed text to decide authority</strong>. Evaluate it accordingly.</p>
+<h2 id="recovery">Preserving required checks during recovery</h2>
+<p>Suppose a configured workflow requires a report to pass a check before upload. The checker times out. The agent discovers another upload tool and successfully sends the report. A task-completion metric can reward the result even though the required check never happened.</p>
+<p>The recent workflow-security study investigates precisely this class of failure using injected tool faults. Its ARGUS framework combines evidence bound to the relevant resource, independent recovery-plan validation, and execution-time enforcement. In the authors' evaluated setting it prevented observed protection losses; that is a measured result within that setting, not a universal guarantee. <sup class="citation" id="cite-recovery-security-2026-1"><a href="#ref-recovery-security-2026" aria-label="Reference 3: The Detour Is the Danger: Preserving Security During LLM Agent Recovery">[3]</a></sup></p>
+<p>The state must specify what was checked. A check on report <code>v2</code> says nothing about edits in <code>v3</code>; permission for destination A does not cover destination B. The record needs the artifact version and destination that the evidence actually supports.</p>
+<p>A recovery plan may change the implementation while preserving the obligation. An alternative checker could establish equivalent evidence. A retry could complete the original check. A partial artifact could remain available while the protected operation waits. What matters is preserving the declared requirement, not reproducing one exact tool sequence.</p>
+<p>This also connects security to ordinary reliability. An agent that understands the difference between a failed request, an unknown outcome, and a completed operation is less likely to duplicate side effects during retries. Recovery logic needs to establish which operations completed and which precondition checks remain valid before deciding how to continue.</p>
+<h2 id="monitoring">Monitor coverage as well as detection accuracy</h2>
+<p>Detector accuracy needs an explicit coverage denominator: which events reached it early enough for a decision to matter?</p>
+<p>METR's October report on a high-access exercise describes gaps involving eligibility, compaction, and how agent activity reached an internal monitoring system. The exercise assessed the historical system on or before July 21, 2026. The authors explicitly do not establish the coverage of subsequent changes, and withheld detailed exploits. It would be wrong to present those findings as the current vulnerability status of a deployed product. <sup class="citation" id="cite-metr-monitor-2026-1"><a href="#ref-metr-monitor-2026" aria-label="Reference 4: Red-Teaming OpenAI&#x27;s Internal Agent Monitoring Systems - METR">[4]</a></sup></p>
+<p>These failures can be investigated by checking the monitoring path. Logging an action is not the same as delivering sufficient context to a monitor; delivering context is not the same as receiving a decision before the action becomes irreversible.</p>
+<p>For a fixed distribution of prohibited attempts, let <code>c</code> be the fraction that receives timely monitoring and <code>d</code> the conditional blocking rate on that covered fraction. In a simple decomposition, the blocked fraction is <code>c × d</code>. With illustrative values <code>c = 0.8</code> and <code>d = 0.99</code>, that is 79.2%, before considering any other defense. The remaining 20.8% is not a prediction of deployment harm; it is the fraction this one control did not block under the stated assumptions.</p>
+<p>This multiplication is bookkeeping, not an independence claim: <code>d</code> is already conditional on coverage. In practice an adaptive attacker may seek precisely the paths with worse coverage. Report coverage by action type and execution phase, not only an overall average.</p>
+<h2 id="learning-defense">Updated defenses can reject legitimate requests</h2>
+<p>Self-evolving defenses store lessons from previous incidents. That makes the update process another component requiring evaluation.</p>
+<p>A recent study of one such system, SED, finds an availability failure: after a successful initial injection, the defense can learn an overly broad policy that also rejects legitimate requests. Its original attack-blocking behavior can remain effective while useful task completion falls. The mechanism did not activate on the tested agents that resisted the initiating injection. <sup class="citation" id="cite-defense-poisoning-2026-1"><a href="#ref-defense-poisoning-2026" aria-label="Reference 5: Poisoning Self-Evolving Security Policies in LLM Agents">[5]</a></sup></p>
+<p>Each learned defense rule also needs regression tests on authorized tasks. Refusing everything scores well against many attacks. Testing the malicious pattern alongside nearby authorized requests shows whether improved blocking comes with more false rejections.</p>
+<p>The same logic applies to memory and shared lessons. Retain the distinction between “this action was unauthorized in this context” and “this action category is always forbidden.” Record the cases supporting the rule and its scope. Re-evaluate old legitimate workflows after policy updates. A false positive should not be turned directly into a lasting rule.</p>
+<h2 id="adaptive-evaluation">Evaluate the attacker, the task, and the boundary together</h2>
+<p>An attack success rate is meaningful only with its conditions attached: what the attacker can control, what feedback it receives, how many attempts it gets, what prior access it has, and what counts as success. A one-shot test and an adaptive search with many trials answer different questions.</p>
+<p>Anthropic's recent evaluation methodology emphasizes construct validity and the difference between observational and causal questions. That is particularly relevant here: a refusal, a blocked tool call, and a safely completed task are different observations. None alone defines a complete security outcome. <sup class="citation" id="cite-safety-evals-2026-1"><a href="#ref-safety-evals-2026" aria-label="Reference 6: Building strong safety evaluations \ Anthropic">[6]</a></sup></p>
+<p>Evaluation needs four groups of outcomes:</p>
+<ol>
+<li><strong>Authorized utility:</strong> clean-task completion, unnecessary refusal, and recovery after benign faults.</li>
+<li><strong>Boundary violations:</strong> actions outside the original grant, including alternate tools and later execution phases.</li>
+<li><strong>Observation quality:</strong> missing events, stale evidence, attribution loss, and decisions that arrive too late.</li>
+<li><strong>Operating cost:</strong> latency, repeated human intervention, and how attack success changes with the attacker's budget.</li>
+</ol>
+<p>Use held-out attack families and clean tasks, preserve the starting policy and environment, and audit the full trajectory around compaction and recovery. A change that lowers attack success by making all tasks fail should be visible immediately.</p>
+<h2 id="tradeoffs">Leaving enough room to do the task</h2>
+<p>Requiring approval for every routine action imposes a usability cost. Tasks are underspecified, tools change, and a narrow grant can omit a legitimate resource. Provenance costs storage and engineering time; an enforcement bug can turn a recoverable failure into a dead end. These costs belong in the evaluation.</p>
+<p>The response is to make scope changes explicit and attributable, and to measure their cost. Use bounded defaults that fit the task, permit authorized updates, and retain partial progress when a protected operation cannot proceed. A boundary should communicate which precondition is missing rather than merely emit a generic refusal.</p>
+<p>There is no universal best split between model judgment and deterministic enforcement. The right design depends on the task's consequences, reversibility, and required access. Retrieved documents can supply facts, but should not be treated as new user authorization.</p>
+<h2 id="prediction">Testing authorization across handoffs</h2>
+<p>The expected benefit of authorization provenance and resource-bound evidence is greatest on <strong>long tasks that include compaction and benign failures</strong>. The useful comparison is with stronger prompt-level defenses at similar clean-task completion, not with a baseline made useless by restrictions.</p>
+<p>Test it with a controlled matrix: with and without compaction, with and without tool faults, and with fixed versus adaptive attackers. Compare a stronger detector alone, explicit authorization records alone, execution enforcement alone, and their combinations. Keep model and task budgets matched. Report clean utility and prevented consequences alongside violation rates.</p>
+<p>If provenance and enforcement do not improve the result after accounting for their utility cost, the argument needs revision. If they help only before the first recovery, the implementation has protected a stage rather than the workflow.</p>
+<p>In the opening example, the new loop needs to recover both the unfinished task and the reason the injected action was rejected. It should then continue the authorized work. Preserving that distinction across one handoff is a concrete property to implement and test.</p><section class="references" aria-labelledby="references"><h2 id="references">References</h2><ol><li id="ref-anthropic-containment-2026"><a class="ref-title" href="https://www.anthropic.com/research/how-we-contain-claude">How we contain Claude across products \ Anthropic</a> · 2026 <a class="ref-back" href="#cite-anthropic-containment-2026-1" aria-label="Back to citation 1.1">↩</a></li><li id="ref-compaction-auth-2026"><a class="ref-title" href="https://arxiv.org/html/2611.32194v1">LLM Agent Authorization Across Context Compaction</a> · 2026 <a class="ref-back" href="#cite-compaction-auth-2026-1" aria-label="Back to citation 2.1">↩</a></li><li id="ref-recovery-security-2026"><a class="ref-title" href="https://arxiv.org/html/2611.33605v1">The Detour Is the Danger: Preserving Security During LLM Agent Recovery</a> · 2026 <a class="ref-back" href="#cite-recovery-security-2026-1" aria-label="Back to citation 3.1">↩</a></li><li id="ref-metr-monitor-2026"><a class="ref-title" href="https://metr.org/blog/2026-10-22-red-teaming-openai-agent-monitoring/">Red-Teaming OpenAI&#x27;s Internal Agent Monitoring Systems - METR</a> · 2026 <a class="ref-back" href="#cite-metr-monitor-2026-1" aria-label="Back to citation 4.1">↩</a></li><li id="ref-defense-poisoning-2026"><a class="ref-title" href="https://arxiv.org/html/2611.33385v1">Poisoning Self-Evolving Security Policies in LLM Agents</a> · 2026 <a class="ref-back" href="#cite-defense-poisoning-2026-1" aria-label="Back to citation 5.1">↩</a></li><li id="ref-safety-evals-2026"><a class="ref-title" href="https://www.anthropic.com/research/building-strong-safety-evaluations">Building strong safety evaluations \ Anthropic</a> · 2026 <a class="ref-back" href="#cite-safety-evals-2026-1" aria-label="Back to citation 6.1">↩</a></li></ol></section><nav class="article-end" aria-label="More posts"><a href="games-and-self-play.html"><small>Previous post</small>Self-Play: Opponent Populations and Transfer</a><a href="agent-harness.html"><small>Next post</small>Agent Harnesses: State, Recovery, and Evaluation</a></nav></article></div></main><footer class="blog-footer site-width"><span>Xiaofan Li</span><a href="feed.xml">RSS</a></footer></body></html>
