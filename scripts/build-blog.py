@@ -152,21 +152,10 @@ def card(post, editions):
 
 def archive_view(posts, lang, paired):
     ordered = sorted(posts, key=lambda p: (p['date'], -p['number']), reverse=True)
-    categories = {}
-    for post in posts:
-        categories.setdefault(paired[post['slug']]['en']['category'], post['category'])
-    options = ''.join(f'<option value="{ESC(value,quote=True)}">{ESC(label)}</option>' for value,label in categories.items())
     suffix = '-zh' if lang == 'zh' else ''
     return f'''<main id="blog{suffix}" class="blog-archive" data-blog-archive lang="{HTML_LANG[lang]}" tabindex="-1" aria-labelledby="blog-heading{suffix}">
 <header class="archive-header"><h1 id="blog-heading{suffix}">Blog</h1>{language_switch('index',lang)}</header>
-<div class="archive-tools">
-<label class="archive-search"><span>{tr(lang,'Search','搜索')}</span><input id="blog-query{suffix}" data-filter="query" type="search" placeholder="{tr(lang,'Title or topic','标题或主题')}" autocomplete="off"></label>
-<label><span>{tr(lang,'Topic','主题')}</span><select id="blog-topic{suffix}" data-filter="topic"><option value="all">{tr(lang,'All topics','全部主题')}</option>{options}</select></label>
-<label><span>{tr(lang,'Order','排序')}</span><select id="blog-sort{suffix}" data-filter="sort"><option value="newest">{tr(lang,'Topic date, newest first','按技术时间线')}</option><option value="series">{tr(lang,'Topic order','按主题顺序')}</option></select></label>
-</div>
-<div class="archive-count"><span id="result-count{suffix}" data-result-count role="status" aria-live="polite">{len(posts)} {tr(lang,'posts','篇文章')}</span></div>
 <section class="post-list" aria-label="{tr(lang,'All blog posts','全部文章')}">{''.join(card(p,paired[p['slug']]) for p in ordered)}</section>
-<div id="empty-state{suffix}" class="empty-state" hidden><p>{tr(lang,'No matching posts.','没有找到相关文章。')}</p><button type="button" id="reset-filters{suffix}" data-reset-filters>{tr(lang,'Clear search','清除筛选')}</button></div>
 <footer class="blog-footer"><span>Xiaofan Li</span><a href="blog/feed{'.zh' if lang=='zh' else ''}.xml">RSS</a></footer>
 </main>'''
 
