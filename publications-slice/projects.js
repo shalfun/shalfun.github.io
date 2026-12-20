@@ -31,6 +31,124 @@ window.PROJECTS = [
     ]
   },
   {
+    "title": "XR-Harness: Unified Embodiment Primitives for Physical Foundation Models",
+    "venue": "arXiv preprint arXiv:2612.26417, 2026",
+    "image": "../assets/imgs/xr_harness.png",
+    "links": [
+      {
+        "label": "paper",
+        "url": "https://arxiv.org/abs/2612.26417"
+      },
+      {
+        "label": "code",
+        "url": "https://github.com/X-Square-Robot/xr-harness"
+      },
+      {
+        "label": "project page",
+        "url": "https://x2robot.com/pages/xr-harness"
+      }
+    ],
+    "arxiv": "2612.26417",
+    "id": "xr-harness",
+    "shortTitle": "XR-Harness",
+    "summary": "面向物理基础模型的统一具身交互框架，通过 Robot Agent Protocol (RAP) 与异步执行运行时统一多速率推理、连续控制与具身经验采集。",
+    "themes": [
+      "embodied",
+      "robotics",
+      "infra"
+    ],
+    "year": 2026,
+    "status": "preprint",
+    "roles": [],
+    "primaryTheme": "embodied",
+    "paper": "https://arxiv.org/abs/2612.26417",
+    "destinations": [
+      {
+        "label": "code",
+        "url": "https://github.com/X-Square-Robot/xr-harness"
+      },
+      {
+        "label": "project page",
+        "url": "https://x2robot.com/pages/xr-harness"
+      }
+    ]
+  },
+  {
+    "title": "Skydive Duo: Bridge, Don't Swallow — A Differentiable Latent Harness for Frozen-LM Multimodality and Full-Duplex Speech",
+    "venue": "arXiv preprint arXiv:2612.27098, 2026",
+    "image": "../assets/imgs/skydive_duo.jpg",
+    "links": [
+      {
+        "label": "paper",
+        "url": "https://arxiv.org/pdf/2612.27098"
+      }
+    ],
+    "arxiv": "2612.27098",
+    "id": "skydive-duo",
+    "shortTitle": "Skydive Duo",
+    "summary": "提出可微潜空间桥接框架，以不足 1% 可训练参数将轻量语音塔接入冻结大语言模型，零文本退化地实现 160ms 全双工语音交互与跨模态协同。",
+    "themes": [
+      "llm"
+    ],
+    "year": 2026,
+    "status": "preprint",
+    "roles": [],
+    "primaryTheme": "llm",
+    "paper": "https://arxiv.org/pdf/2612.27098",
+    "destinations": []
+  },
+  {
+    "title": "MobileRUA: An Agent Framework for Household Mobile Manipulation",
+    "venue": "arXiv preprint arXiv:2612.14377, 2026",
+    "image": "../assets/imgs/mobilerua.png",
+    "links": [
+      {
+        "label": "paper",
+        "url": "https://arxiv.org/abs/2612.14377"
+      },
+      {
+        "label": "code",
+        "url": "https://github.com/kaname-madoka18/MobileRUA"
+      },
+      {
+        "label": "project page",
+        "url": "https://kaname-madoka18.github.io/mobilerua-page/"
+      },
+      {
+        "label": "dataset",
+        "url": "https://huggingface.co/datasets/MobileRUA/MobileRUA-Dataset"
+      }
+    ],
+    "arxiv": "2612.14377",
+    "id": "mobilerua",
+    "shortTitle": "MobileRUA",
+    "summary": "面向家庭移动操作的通用机器人智能体框架，结合单臂可达性空间提示、在线 TSDF 建图与双层技能原语，显著提升长程家务操作成功率。",
+    "themes": [
+      "embodied",
+      "llm",
+      "robotics"
+    ],
+    "year": 2026,
+    "status": "preprint",
+    "roles": [],
+    "primaryTheme": "robotics",
+    "paper": "https://arxiv.org/abs/2612.14377",
+    "destinations": [
+      {
+        "label": "code",
+        "url": "https://github.com/kaname-madoka18/MobileRUA"
+      },
+      {
+        "label": "project page",
+        "url": "https://kaname-madoka18.github.io/mobilerua-page/"
+      },
+      {
+        "label": "dataset",
+        "url": "https://huggingface.co/datasets/MobileRUA/MobileRUA-Dataset"
+      }
+    ]
+  },
+  {
     "title": "FleetServe: Execution-Aware VLA Serving for Robot Fleets",
     "venue": "arXiv preprint arXiv:2611.14969, 2026",
     "image": "images/fleetserve.webp",
