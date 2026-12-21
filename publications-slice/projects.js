@@ -331,7 +331,7 @@ window.PROJECTS = [
   },
   {
     "title": "WALL-SS: Scaling Long-horizon World Models via Next-Scale Autoregression",
-    "venue": "arXiv preprint arXiv:2608.26239, 2026",
+    "venue": "International Conference on Learning Representations (ICLR), 2027",
     "image": "images/wall-ss.webp",
     "links": [
       {
@@ -357,8 +357,8 @@ window.PROJECTS = [
       "robotics",
       "worldmodel"
     ],
-    "year": 2026,
-    "status": "preprint",
+    "year": 2027,
+    "status": "published",
     "roles": [
       "lead"
     ],
@@ -958,7 +958,7 @@ window.PROJECTS = [
   },
   {
     "title": "ManipArena: Comprehensive Real-world Evaluation of Reasoning-Oriented Generalist Robot Manipulation",
-    "venue": "arXiv preprint arXiv:2603.28545, 2026",
+    "venue": "International Conference on Learning Representations (ICLR), 2027",
     "image": "images/maniparena.webp",
     "links": [
       {
@@ -978,8 +978,8 @@ window.PROJECTS = [
       "robotics",
       "embodied"
     ],
-    "year": 2026,
-    "status": "preprint",
+    "year": 2027,
+    "status": "published",
     "roles": [],
     "primaryTheme": "robotics",
     "paper": "https://arxiv.org/pdf/2603.28545",

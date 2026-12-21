@@ -17,7 +17,7 @@
     const venue = paper.venue || "";
     if (/under review/i.test(venue)) return "UNDER REVIEW";
     const honor = /\[(.*?)\]/.exec(venue)?.[1];
-    const names = ["CVPR", "ICCV", "ECCV", "ICML", "ICRA", "IJCAI", "SIGGRAPH", "TPAMI", "TMM", "ICIP", "TIP", "ACM MM", "RAL"];
+    const names = ["CVPR", "ICCV", "ECCV", "ICML", "ICLR", "ICRA", "IJCAI", "SIGGRAPH", "TPAMI", "TMM", "ICIP", "TIP", "ACM MM", "RAL"];
     const name = names.find(candidate => venue.toUpperCase().includes(candidate));
     const year = /\b20\d{2}\b/.exec(venue)?.[0] || String(paper.year || "");
     if (name) return `${name}${/workshop/i.test(venue) ? " Workshop" : ""}${year ? ` ${year}` : ""}${honor ? ` · ${honor.toUpperCase()}` : ""}`;
@@ -29,7 +29,7 @@
     // Owner-provided totals are independent of the archive's per-work metadata.
     const honors = [[2, "Highlight", "highlight"], [1, "Workshop Best Paper", "best-paper"], [4, "Oral", "oral"]]
       .map(([count, label, id]) => `<span class="publication-phrase"><strong data-stat="${id}">${count}</strong> ${label}</span>`).join(" · ");
-    document.querySelector("#publication-summary").innerHTML = `<strong data-stat="top-conference">27</strong> papers accepted to top-tier conference main tracks, including <strong id="first-count" data-stat="first-author">13</strong> as first / co-first author <span class="publication-honors">(${honors})</span> and <span class="publication-phrase">Project Lead on <strong data-stat="project-lead">12</strong>.</span>`;
+    document.querySelector("#publication-summary").innerHTML = `<strong data-stat="top-conference">30</strong> papers accepted to top-tier conference main tracks, including <strong id="first-count" data-stat="first-author">13</strong> as first / co-first author <span class="publication-honors">(${honors})</span> and <span class="publication-phrase">Project Lead on <strong data-stat="project-lead">14</strong>.</span>`;
     const setText = (selector, value) => {
       const node = document.querySelector(selector);
       if (node) node.textContent = value;
